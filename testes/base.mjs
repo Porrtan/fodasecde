@@ -16,6 +16,11 @@ export const dorme = ms => new Promise(r => setTimeout(r, ms));
 /** Espera até a condição valer; ao fim do tempo devolve o último valor, para o teste mostrar o que falhou. */
 export async function ate(f, max = 8000) { let v; for (const t = Date.now(); Date.now() - t < max; await dorme(50)) if (v = await f()) return v; return v; }
 
+/** O Windows ainda segura a pasta um instante depois de o programa fechar, e o maxRetries do Node não espera por isso. Se nunca a largar, o teste falha. */
+export async function apaga(d, max = 20000) {
+  for (const t = Date.now(); ; await dorme(200)) try { return fs.rmSync(d, { recursive: true, force: true }); } catch (e) { if (!['EBUSY', 'EPERM', 'ENOTEMPTY', 'EACCES'].includes(e.code) || Date.now() - t > max) throw e; }
+}
+
 const noWindows = ['ProgramFiles(x86)', 'ProgramFiles'].flatMap(v => ['Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe'].map(p => `${process.env[v]}/${p}`)).find(f => windows && fs.existsSync(f));
 export const navegador = process.env.NAVEGADOR || noWindows || ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable'].reduce((a, n) => a || (process.env.PATH.split(':').map(p => p + '/' + n).find(f => fs.existsSync(f)) || ''), process.env.NAVEGADOR || (fs.existsSync('/opt/pw-browsers/chromium') ? '/opt/pw-browsers/chromium' : ''));
 export const porque = !fs.existsSync(raiz + EXE) ? 'falta compilar (./construir.sh)' : !navegador ? 'não há Chrome nem Chromium (indique-o em NAVEGADOR)' : false;
@@ -26,7 +31,7 @@ export async function abre(t, { env = {}, def = {}, prep = () => {} } = {}) {
   fs.copyFileSync(raiz + EXE, d + EXE); fs.mkdirSync(d + '/casa');
   for (const p of [P, Q]) { fs.mkdirSync(p + '/src', { recursive: true }); for (const n of 'abc') fs.writeFileSync(`${p}/${n}.txt`, n + ' texto\nlinha dois\n'); for (const n of 'xy') fs.writeFileSync(`${p}/src/${n}.txt`, n + '\n'); execFileSync('git', ['init', '-q'], { cwd: p }); }
   const s = spawn(d + EXE, ['-servir'], { cwd: d, env: { ...process.env, HOME: d + '/casa', ...(windows ? { USERPROFILE: path.normalize(d + '/casa') } : {}), ...env }, stdio: ['ignore', 'pipe', 'pipe'] }); let log = ''; s.stderr.on('data', b => { log += b; });
-  let b; t.after(async () => { await b?.close(); s.kill(); await new Promise(r => s.exitCode === null && s.signalCode === null ? s.once('exit', r) : r()); for (const f of LIGADAS) fs.rmSync(`${d}/${f}`, { force: true }); /* só a ligação, nunca o que está do outro lado */ if (LIGADAS.every(f => !fs.existsSync(`${d}/${f}`))) fs.rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }); });
+  let b; t.after(async () => { await b?.close(); s.kill(); await new Promise(r => s.exitCode === null && s.signalCode === null ? s.once('exit', r) : r()); for (const f of LIGADAS) fs.rmSync(`${d}/${f}`, { force: true }); /* só a ligação, nunca o que está do outro lado */ if (LIGADAS.every(f => !fs.existsSync(`${d}/${f}`))) await apaga(d); });
   const url = await new Promise((ok, mau) => { s.stdout.once('data', x => ok(String(x).trim())); s.once('exit', c => mau(new Error(`saiu com ${c}: ${log}`))); }), u = new URL(url);
   const api = async (c, corpo) => { const r = await fetch(u.origin + c, { method: corpo ? 'POST' : 'GET', headers: { 'X-Fodasecode': u.searchParams.get('t') }, body: corpo && JSON.stringify(corpo) }); return { s: r.status, j: await r.json().catch(() => null) }; };
   await prep({ P, Q, d }); await api('/api/definicoes', { perguntaBackend: false, inteligencia: false, animais: false, gato: false, recentes: [ui(P), ui(Q)], ...def }); await api('/api/projeto', { Caminho: ui(P) });
