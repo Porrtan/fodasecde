@@ -1,0 +1,15 @@
+{
+ "versao": "1.0.0",
+ "novidades": "Primeira versão",
+ "app": {
+  "ficheiro": "fodasecode-windows-1.0.0.tgz",
+  "sha256": "1f35fc9aae29c8f0526f4ebfe3fc49a64c2c640db482b0cc50edc7c9c18a1ee9",
+  "tamanho": 5465521
+ },
+ "ferramentas": {
+  "id": "8c3906ecb87a",
+  "ficheiro": "ferramentas-windows-8c3906ecb87a.tgz",
+  "sha256": "524f4314e7f78f2ab9b074eaec1f65962b6ec3c434397ad230ddce4906523f57",
+  "tamanho": 56638693
+ }
+}

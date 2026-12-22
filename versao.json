@@ -1,0 +1,15 @@
+{
+ "versao": "1.0.0",
+ "novidades": "Primeira versão",
+ "app": {
+  "ficheiro": "fodasecode-1.0.0.tgz",
+  "sha256": "bb29e72805be534abccc1ab8bc35edb4ce3ae812d9250e79c08e0aa6ce4bbd82",
+  "tamanho": 4975683
+ },
+ "ferramentas": {
+  "id": "ecabdfda75c5",
+  "ficheiro": "ferramentas-ecabdfda75c5.tgz",
+  "sha256": "b74649568e13b6c65262b5cd1c9703f0b8e2fdaf12cda6c8fa25bd17282a9e25",
+  "tamanho": 67262271
+ }
+}
