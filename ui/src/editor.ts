@@ -376,8 +376,9 @@ function linhaEnorme(t: string) {
 let ultReposta: Aba | null = null;
 function colocar(a: Aba, o: Opcoes) {
   if (o.repor) {
-    const g = grupos.atual,
-      fica = !!g.ativa && g.ativa !== ultReposta;
+    const g = grupos.atual;
+    if (!g.ativa) g.mexido = false;
+    const fica = !!g.ativa && (g.mexido || g.ativa !== ultReposta);
     g.juntar(a, false, fica);
     if (!fica) ultReposta = a;
     return;
