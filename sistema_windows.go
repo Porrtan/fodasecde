@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/Microsoft/go-winio"
@@ -106,12 +107,26 @@ func paraLixo(c string) error {
 		return err
 	}
 	u = append(u, 0) // a lista acaba com dois zeros
+	// Um git acabado de lançar pode ainda estar a usar a pasta: insiste-se um pouco.
+	for i := 0; ; i++ {
+		if r := apagarParaReciclagem(u); r == 0 {
+			return nil
+		} else if _, err := os.Lstat(c); err != nil {
+			return nil
+		} else if i == 9 {
+			return errors.New("não foi possível mover para a Reciclagem (código " + strconv.Itoa(int(r)) + "). Veja se outro programa está a usar o ficheiro")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+func apagarParaReciclagem(u []uint16) uintptr {
 	// FO_DELETE; ALLOWUNDO manda para a Reciclagem; WANTNUKEWARNING avisa se for apagar de vez.
 	op := shFileOp{fn: 3, de: &u[0], flags: 0x40 | 0x10 | 0x4 | 0x400 | 0x4000}
-	if r, _, _ := shell32.NewProc("SHFileOperationW").Call(uintptr(unsafe.Pointer(&op))); r != 0 || op.aborta != 0 {
-		return errors.New("não foi possível mover para a Reciclagem (código " + strconv.Itoa(int(r)) + ")")
+	r, _, _ := shell32.NewProc("SHFileOperationW").Call(uintptr(unsafe.Pointer(&op)))
+	if r == 0 && op.aborta != 0 {
+		return 1223 // cancelado
 	}
-	return nil
+	return r
 }
 func abrirFora(u string) error {
 	v, _ := windows.UTF16PtrFromString("open")

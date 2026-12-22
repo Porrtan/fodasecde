@@ -269,14 +269,14 @@ func apiMover(w http.ResponseWriter, r *http.Request) {
 		falhar(w, 409, "já existe um ficheiro com esse nome")
 		return
 	}
-	terminar(w, os.Rename(q.De, q.Para))
+	terminar(w, comPastaSolta(q.De, func() error { return renomear(q.De, q.Para) }))
 }
 func apiLixo(w http.ResponseWriter, r *http.Request) {
 	var q struct{ Caminho string }
 	if !ler(w, r, &q) {
 		return
 	}
-	terminar(w, paraLixo(q.Caminho))
+	terminar(w, comPastaSolta(q.Caminho, func() error { return paraLixo(q.Caminho) }))
 }
 
 // ---------- índice e procura ----------
@@ -480,6 +480,27 @@ func apiProcurar(w http.ResponseWriter, r *http.Request) {
 
 // ---------- vigia de ficheiros ----------
 
+// Em Windows, uma pasta não muda de nome nem vai para o lixo enquanto alguém vigia as que tem dentro.
+var (
+	vigiasMu sync.Mutex
+	vigias   = map[*vigia]bool{}
+)
+
+type vigia struct{ solta, volta func(dir string) }
+
+func comPastaSolta(c string, f func() error) error {
+	if !emWindows {
+		return f()
+	}
+	vigiasMu.Lock()
+	defer vigiasMu.Unlock()
+	for v := range vigias {
+		v.solta(c)
+		defer v.volta(c)
+	}
+	return f()
+}
+
 // O git cria e apaga index.lock e semelhantes a toda a hora. Os outros .lock (yarn.lock, Cargo.lock) são ficheiros normais.
 func deTrinco(c string) bool {
 	return strings.HasSuffix(c, ".lock") && strings.Contains(filepath.ToSlash(c), "/.git/")
@@ -519,6 +540,21 @@ func wsEventos(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	esta := &vigia{solta: func(c string) {
+		mu.Lock()
+		defer mu.Unlock()
+		c = filepath.Clean(c)
+		for d, ok := range atuais {
+			if n := filepath.Clean(d); ok && (n == c || strings.HasPrefix(n, c+string(filepath.Separator))) {
+				v.Remove(d)
+				atuais[d] = false
+			}
+		}
+	}, volta: func(string) { revigiar(nil) }}
+	vigiasMu.Lock()
+	vigias[esta] = true
+	vigiasMu.Unlock()
+	defer func() { vigiasMu.Lock(); delete(vigias, esta); vigiasMu.Unlock() }()
 	go func() {
 		defer parar()
 		for {

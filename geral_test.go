@@ -247,6 +247,7 @@ func TestProxyFechaOsParados(t *testing.T) {
 	if !strings.Contains(string(b), "/__fodasecode.js") || !strings.Contains(string(b), "/ola") {
 		t.Error(string(b))
 	}
+	time.Sleep(50 * time.Millisecond) // o relógio do Windows anda aos saltos de 15 ms
 	for i := range maxProxies + 5 {
 		if _, err := obterProxy(&url.URL{Scheme: "http", Host: fmt.Sprint("localhost:", 50000+i)}, ""); err != nil {
 			t.Fatal(err)
