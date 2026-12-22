@@ -17,7 +17,14 @@ describe('separadores', { concurrency: 3 }, () => {
   });
   it('mudar de projeto só fecha depois de tudo confirmado', op, async t => {
     const x = await abre(t); await x.abre('a.txt'); await x.abre('b.txt'); await x.escreve('meu '); await x.pg.keyboard.press('Control+j'); await x.pg.locator('.t-aba').waitFor();
-    const muda = async () => { await x.pg.locator('.trilha').click({ position: { x: 5, y: 400 } }); await x.pg.keyboard.press('Control+Alt+p'); await dorme(300); await x.pg.keyboard.type('outro'); await dorme(200); await x.pg.keyboard.press('Enter'); await x.pg.locator('dialog').waitFor(); };
+    const muda = async () => { await x.pg.locator('.trilha').click({ position: { x: 5, y: 400 } });
+      // Enquanto o projeto acaba de arrancar, trocar não faz nada: numa máquina lenta é preciso pedir outra vez.
+      assert.ok(await ate(async () => {
+        await x.pg.keyboard.press('Control+Alt+p'); await x.pg.locator('.paleta input').waitFor(); await x.pg.keyboard.type('outro');
+        await x.pg.locator('.paleta .ops .on', { hasText: 'outro' }).waitFor(); await x.pg.keyboard.press('Enter');
+        return x.pg.locator('dialog:not(.paleta)').waitFor({ timeout: 2000 }).then(() => true, () => false);
+      }, 20000), 'não perguntou antes de mudar de projeto');
+    };
     await muda(); await x.pg.keyboard.press('Escape'); await dorme(1200); assert.deepEqual(await x.abas(), ['a.txt', 'b.txt']); assert.equal(await x.pg.locator('.t-aba').count(), 1);
     await muda(); await x.pg.getByRole('button', { name: 'Mudar', exact: true }).click(); await x.pg.getByText('Guardar as alterações em').waitFor(); await x.pg.keyboard.press('Escape'); await dorme(300); assert.deepEqual(await x.abas(), ['a.txt', 'b.txt']); assert.match(await x.texto(), /meu/);
     await muda(); await x.pg.getByRole('button', { name: 'Mudar', exact: true }).click(); await x.pg.getByRole('button', { name: 'Não guardar' }).click(); await ate(async () => !(await x.abas()).length);
