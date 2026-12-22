@@ -21,6 +21,16 @@ export async function apaga(d, max = 20000) {
   for (const t = Date.now(); ; await dorme(200)) try { return fs.rmSync(d, { recursive: true, force: true }); } catch (e) { if (!['EBUSY', 'EPERM', 'ENOTEMPTY', 'EACCES'].includes(e.code) || Date.now() - t > max) throw e; }
 }
 
+/** Os processos que o programa abriu e que lhe sobreviveram (o Windows guarda o número do pai mesmo depois de ele acabar). */
+function sobras(pid) {
+  if (!windows) return '';
+  try {
+    const l = [].concat(JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | select ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress'], { encoding: 'utf8', maxBuffer: 1 << 26 })));
+    const de = new Set([pid]), out = []; for (let n = -1; n !== de.size;) { n = de.size; for (const p of l) if (de.has(p.ParentProcessId) && !de.has(p.ProcessId)) { de.add(p.ProcessId); out.push(`${p.Name} (${String(p.CommandLine).slice(0, 200)})`); } }
+    return out.join('; ');
+  } catch (e) { return 'não consegui ver: ' + e.message; }
+}
+
 const noWindows = ['ProgramFiles(x86)', 'ProgramFiles'].flatMap(v => ['Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe'].map(p => `${process.env[v]}/${p}`)).find(f => windows && fs.existsSync(f));
 export const navegador = process.env.NAVEGADOR || noWindows || ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable'].reduce((a, n) => a || (process.env.PATH.split(':').map(p => p + '/' + n).find(f => fs.existsSync(f)) || ''), process.env.NAVEGADOR || (fs.existsSync('/opt/pw-browsers/chromium') ? '/opt/pw-browsers/chromium' : ''));
 export const porque = !fs.existsSync(raiz + EXE) ? 'falta compilar (./construir.sh)' : !navegador ? 'não há Chrome nem Chromium (indique-o em NAVEGADOR)' : false;
@@ -31,7 +41,7 @@ export async function abre(t, { env = {}, def = {}, prep = () => {} } = {}) {
   fs.copyFileSync(raiz + EXE, d + EXE); fs.mkdirSync(d + '/casa');
   for (const p of [P, Q]) { fs.mkdirSync(p + '/src', { recursive: true }); for (const n of 'abc') fs.writeFileSync(`${p}/${n}.txt`, n + ' texto\nlinha dois\n'); for (const n of 'xy') fs.writeFileSync(`${p}/src/${n}.txt`, n + '\n'); execFileSync('git', ['init', '-q'], { cwd: p }); }
   const s = spawn(d + EXE, ['-servir'], { cwd: d, env: { ...process.env, HOME: d + '/casa', ...(windows ? { USERPROFILE: path.normalize(d + '/casa') } : {}), ...env }, stdio: ['ignore', 'pipe', 'pipe'] }); let log = ''; s.stderr.on('data', b => { log += b; });
-  let b; t.after(async () => { await b?.close(); s.kill(); await new Promise(r => s.exitCode === null && s.signalCode === null ? s.once('exit', r) : r()); for (const f of LIGADAS) fs.rmSync(`${d}/${f}`, { force: true }); /* só a ligação, nunca o que está do outro lado */ if (LIGADAS.every(f => !fs.existsSync(`${d}/${f}`))) await apaga(d); });
+  let b; t.after(async () => { await b?.close(); s.kill(); await new Promise(r => s.exitCode === null && s.signalCode === null ? s.once('exit', r) : r()); for (const f of LIGADAS) fs.rmSync(`${d}/${f}`, { force: true }); /* só a ligação, nunca o que está do outro lado */ if (LIGADAS.every(f => !fs.existsSync(`${d}/${f}`))) try { await apaga(d); } catch (e) { e.message += '\nAinda vivos, abertos pelo programa: ' + (sobras(s.pid) || 'nenhum'); throw e; } });
   const url = await new Promise((ok, mau) => { s.stdout.once('data', x => ok(String(x).trim())); s.once('exit', c => mau(new Error(`saiu com ${c}: ${log}`))); }), u = new URL(url);
   const api = async (c, corpo) => { const r = await fetch(u.origin + c, { method: corpo ? 'POST' : 'GET', headers: { 'X-Fodasecode': u.searchParams.get('t') }, body: corpo && JSON.stringify(corpo) }); return { s: r.status, j: await r.json().catch(() => null) }; };
   await prep({ P, Q, d }); await api('/api/definicoes', { perguntaBackend: false, inteligencia: false, animais: false, gato: false, recentes: [ui(P), ui(Q)], ...def }); await api('/api/projeto', { Caminho: ui(P) });
