@@ -1,0 +1,58 @@
+name: Windows
+# Cria um instalador de teste e experimenta-o num Windows verdadeiro. A chave de assinatura é deitada fora no fim.
+on:
+  push:
+    branches-ignore: [versoes]
+    paths: ['*.go', 'distribuir/**', 'testes/windows.mjs', '.github/workflows/windows.yml']
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  instalador:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .tools
+          key: ferramentas-${{ hashFiles('preparar.sh', 'go.sum') }}
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 libhunspell-1.7-0
+      - run: ./preparar.sh
+      - name: Duas versões, para experimentar também a atualização
+        env:
+          FODASECODE_CHAVE: ${{ runner.temp }}/chave-de-teste
+          FODASECODE_ENDERECO: http://127.0.0.1:8765
+        run: |
+          ./distribuir/empacotar.sh 9.0.0 "Primeira"
+          ./distribuir/empacotar.sh 9.0.1 "Segunda"
+          mkdir pacote; mv distribuir/saida/9.0.0/*-instalar.exe distribuir/saida/9.0.1/*windows* pacote/; ls -l pacote
+      - uses: actions/upload-artifact@v4
+        with: { name: pacote, path: pacote, retention-days: 3, compression-level: 0 }
+  experimentar:
+    needs: instalador
+    strategy:
+      fail-fast: false
+      matrix: { so: [windows-2022, windows-2025] }
+    runs-on: ${{ matrix.so }}
+    timeout-minutes: 25
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: pacote, path: pacote }
+      - run: npm install --no-save --no-audit --no-fund --prefix testes playwright-core@1.63.0
+      - run: node testes/windows.mjs pacote
+      - name: Testes do motor
+        if: always()
+        env: { CGO_ENABLED: 0 }
+        run: go test .
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'imagens-${{ matrix.so }}', path: imagens, retention-days: 7, if-no-files-found: ignore }
