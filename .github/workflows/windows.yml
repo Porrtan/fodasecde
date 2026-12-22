@@ -3,7 +3,7 @@ name: Windows
 on:
   push:
     branches-ignore: [versoes]
-    paths: ['*.go', 'distribuir/**', 'testes/windows.mjs', '.github/workflows/windows.yml', '.github/bibliotecas.sh']
+    paths: ['*.go', 'ui/src/**', 'distribuir/**', 'testes/windows.mjs', '.github/workflows/windows.yml', '.github/bibliotecas.sh']
 permissions:
   contents: read
 concurrency:

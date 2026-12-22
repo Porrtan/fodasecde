@@ -103,7 +103,7 @@ export async function abrirProjeto(c: string) {
 const titulo = () => { api('/api/janela', { Titulo: app.projeto ? `${app.nome()} · FodaSeCode` : 'FodaSeCode' }); document.title = app.projeto ? app.nome() : 'FodaSeCode'; pintaInicio(); };
 async function arrancaProjeto() {
   titulo(); Cl.iniciar();
-  await Promise.all([Ex.iniciar(), Git.iniciar()]); Pn.detetar(); vigiar(); const abas = app.def['abas:' + app.projeto] || []; for (const f of abas) await Ed.abrir(f, { focar: false }); await Ed.reporRascunhos();
+  await Promise.all([Ex.iniciar(), Git.iniciar()]); Pn.detetar(); vigiar(); const abas = app.def['abas:' + app.projeto] || []; for (const f of abas) await Ed.abrir(f, { focar: false, repor: true }); await Ed.reporRascunhos();
   grupos.arrumar(); Pj.aoAbrir();
 }
 const pedirPasta = () => escolherPasta('Abrir pasta', abrirProjeto);

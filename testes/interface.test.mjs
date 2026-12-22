@@ -44,6 +44,12 @@ describe('texto por guardar', { concurrency: 3 }, () => {
     const x = await abre(t); await x.abre('a.txt'); await x.escreve('MEU '); await ate(() => x.rascunhos() === 1); await x.pg.goto('about:blank'); await dorme(50); fs.writeFileSync(x.P + '/a.txt', 'de outro programa\n'); await x.vai();
     assert.ok(await ate(async () => (await x.texto()).includes('MEU'))); await x.pg.locator('.cm-content').click(); await x.pg.keyboard.press('Control+s'); await x.pg.getByText('O ficheiro mudou no disco').waitFor(); assert.equal(fs.readFileSync(x.P + '/a.txt', 'utf8'), 'de outro programa\n');
   });
+  it('repor os separadores ao arrancar não passa por cima do clique de quem usa', op, async t => {
+    const x = await abre(t); for (const n of 'abc') await x.abre(n + '.txt'); await ate(() => x.def()['abas:' + x.P]?.length === 3);
+    let solta; const espera = new Promise(r => { solta = r; }); await x.pg.route('**/api/fs/ler?*c.txt*', async r => { await espera; await r.continue(); });
+    await x.vai(); assert.ok(await ate(async () => (await x.abas()).length === 2)); await x.pg.locator('.aba .nome', { hasText: 'a.txt' }).click(); solta(); assert.ok(await ate(async () => (await x.abas()).length === 3)); await dorme(300);
+    assert.equal(await x.pg.locator('.aba.on .nome').textContent(), 'a.txt'); assert.match(await x.texto(), /a texto/); assert.deepEqual(await x.abas(), ['a.txt', 'b.txt', 'c.txt']); await x.pg.locator('.aba .nome', { hasText: 'c.txt' }).click(); assert.match(await x.texto(), /c texto/); assert.deepEqual(x.erros, []);
+  });
   it('fechar sem guardar deita fora o rascunho', op, async t => {
     const x = await abre(t); await x.abre('a.txt'); await x.escreve('fora '); await ate(() => x.rascunhos() === 1); await x.pg.keyboard.press('Control+w'); await x.pg.getByRole('button', { name: 'Não guardar' }).click(); assert.ok(await ate(() => x.rascunhos() === 0)); await x.abre('a.txt'); assert.doesNotMatch(await x.texto(), /fora/);
   });

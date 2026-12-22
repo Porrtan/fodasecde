@@ -38,6 +38,7 @@ Esta cópia guarda as definições em `dados/`, à parte da versão instalada, e
 |---|---|
 | `./construir.sh` | Compila tudo. Com `ui` ou `go`, só essa parte |
 | `./verificar.sh` | Tipos, testes e compilação para Windows. Corra antes de enviar. Os testes da interface precisam do Chrome ou do Chromium; sem ele, são saltados. O GitHub corre o mesmo em cada envio |
+| `testes/windows.mjs` | Instala, usa, atualiza e desinstala num Windows verdadeiro. Corre sozinho no GitHub (Windows 2022 e 2025). Não o corra no seu computador: instala e desinstala na conta de quem o corre. |
 | `./fodasecode -servir -porta 8100` | Abre no navegador em vez da janela, útil para ver a consola |
 
 Cada mudança vai no seu ramo:

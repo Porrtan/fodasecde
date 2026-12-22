@@ -62,7 +62,7 @@ export const basico = (leve = false): Extension => [
     ...closeBracketsKeymap, ...searchKeymap, ...defaultKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, ...lintKeymap, indentWithTab]),
 ];
 
-export interface Opcoes { linha?: number; coluna?: number; fim?: number; previa?: boolean; aoLado?: boolean; focar?: boolean }
+export interface Opcoes { linha?: number; coluna?: number; fim?: number; previa?: boolean; aoLado?: boolean; focar?: boolean; /** Reposta ao arrancar: não tira da frente o que a pessoa entretanto escolheu. */ repor?: boolean }
 const aAbrir = new Map<string, Promise<any>>();
 export function abrir(c: string, o: Opcoes = {}): Promise<Aba | null> {
   const tenta2 = () => abrir2(c, o).catch(e => { erro(e); return null; }), ja = aAbrir.get(c);
@@ -78,6 +78,7 @@ function irPara(v: EditorView, o: Opcoes) {
 const fonte = (c: string) => /\.pdf$/i.test(c) ? urlExt('tomoki1207.pdf/lib/web/viewer.html') + qs({ file: urlFicheiro(c) }) : urlFicheiro(c);
 async function abrir2(c: string, o: Opcoes): Promise<Aba | null> {
   const ja = grupos.achar('f:' + c);
+  if (ja && o.repor) return ja.a;
   if (ja) { ja.g.ativar(ja.a, o.focar !== false); if (!o.previa) { ja.a.previa = false; ja.g.desenhar(); } if ('view' in ja.a) irPara((ja.a as AbaEditor).view, o); return ja.a; }
   const n = base(c), ext = n.split('.').pop()!.toLowerCase();
   const simples = (el: HTMLElement, icone = 'file') => { const a: Aba = { id: 'f:' + c, titulo: n, dica: c, ficheiro: c, el, icone, previa: o.previa }; colocar(a, o); return a; };
@@ -103,7 +104,7 @@ function comRascunho(a: AbaEditor, r: any) {
 let recuperados: string[] = [];
 const avisaRecuperados = espera(300, () => { const l = recuperados; recuperados = []; if (l.length) aviso(l.length === 1 ? `Recuperei o texto por guardar de “${l[0]}”.` : `Recuperei o texto por guardar de ${l.length} ficheiros.`, 'info', [['Está bem', () => {}]]); });
 export async function reporRascunhos() {
-  if (!app.projeto) return; for (const c of await api('/api/rascunhos' + qs({ c: app.projeto })).catch(() => [])) if (!editores().some(a => a.caminho === c)) await abrir(c, { focar: false });
+  if (!app.projeto) return; for (const c of await api('/api/rascunhos' + qs({ c: app.projeto })).catch(() => [])) if (!editores().some(a => a.caminho === c)) await abrir(c, { focar: false, repor: true });
 }
 /** Troca só o meio diferente, para manter o cursor e o deslocamento. */
 function trocarMeio(v: EditorView, novo: string) {
@@ -113,7 +114,9 @@ function trocarMeio(v: EditorView, novo: string) {
 }
 /** Uma linha enorme (um .min.js, um JSON numa só linha) prende o editor a cada tecla se for toda analisada. */
 function linhaEnorme(t: string) { for (let i = 0; i < t.length;) { const j = t.indexOf('\n', i), f = j < 0 ? t.length : j; if (f - i > 50000) return true; i = f + 1; } return false; }
+let ultReposta: Aba | null = null;
 function colocar(a: Aba, o: Opcoes) {
+  if (o.repor) { const g = grupos.atual, fica = !!g.ativa && g.ativa !== ultReposta; g.juntar(a, false, fica); if (!fica) ultReposta = a; return; }
   const g = o.aoLado ? grupos.segundo() : grupos.atual;
   const p = o.previa && g.abas.find(x => x.previa && !x.suja);
   g.juntar(a, o.focar !== false); if (p) g.fechar(p, true);

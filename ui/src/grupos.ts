@@ -14,9 +14,10 @@ export class Grupo {
     this.el.addEventListener('pointerdown', () => { grupos.atual = this; });
     this.barra.addEventListener('wheel', (e: WheelEvent) => { if (!e.deltaX) this.barra.scrollLeft += e.deltaY; }, { passive: true });
   }
-  juntar(a: Aba, focar = true) {
+  juntar(a: Aba, focar = true, atras = false) {
     const i = this.ativa ? this.abas.indexOf(this.ativa) + 1 : this.abas.length;
-    this.abas.splice(i, 0, a); a.el.classList.add('vista'); a.el.hidden = true; this.corpo.append(a.el); this.ativar(a, focar);
+    this.abas.splice(i, 0, a); a.el.classList.add('vista'); a.el.hidden = true; this.corpo.append(a.el);
+    if (atras) { this.abas.push(...this.abas.splice(i, 1)); this.hist.push(a); this.desenhar(); grupos.mudou(); } else this.ativar(a, focar);
   }
   ativar(a: Aba, focar = true) {
     if (this.ativa !== a) { if (this.ativa) { this.ativa.el.hidden = true; this.ativa.esconder?.(); } this.ativa = a; a.el.hidden = false; a.mostrar?.(); }
