@@ -15,6 +15,11 @@ jobs:
         with:
           path: .tools
           key: ferramentas-${{ hashFiles('preparar.sh', 'go.sum') }}
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 libhunspell-1.7-0
+      - uses: actions/cache@v4
+        with:
+          path: ~/pacotes
+          key: pacotes-${{ github.run_id }}
+          restore-keys: pacotes-
+      - run: ./.github/bibliotecas.sh
       - run: ./preparar.sh
       - run: ./verificar.sh
