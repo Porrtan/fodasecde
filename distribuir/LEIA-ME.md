@@ -14,9 +14,9 @@ Use sempre um número maior do que o anterior:
 ./distribuir/publicar.sh 1.0.1
 ```
 
-O primeiro comando prepara os ficheiros; o segundo envia-os para o [repositório público](https://github.com/Porrtan/fodasecde), com a chave SSH `~/.ssh/id_ed25519_porrtan`. O ramo `main` tem a página e o manual. O ramo `versoes` tem isso e os ficheiros da última versão, e é substituído de cada vez: não guarde lá mais nada.
+O primeiro comando prepara os ficheiros; o segundo envia-os para o [repositório público dos instaladores](https://github.com/Porrtan/fodasecode-download), com a chave SSH `~/.ssh/id_ed25519_porrtan`. O ramo `main` tem a página e o manual. O ramo `versoes` tem isso e os ficheiros da última versão, e é substituído de cada vez: não guarde lá mais nada.
 
-O endereço das atualizações está em `endereco.txt` e vai dentro do programa. Se mudar o nome do repositório ou o tornar privado, as instalações existentes deixam de receber versões novas.
+O endereço das atualizações está em `endereco.txt` e vai dentro do programa. O código fica no repositório privado `fodasecde`, que nunca deve ser usado aqui. Se mudar o nome do repositório dos instaladores ou o tornar privado, as instalações existentes deixam de receber versões novas.
 
 Quem já tem o FodaSeCode vê o aviso ao abrir, ou em menos de seis horas. A quem ainda não tem, envie o instalador do sistema dele: `.run` para Linux, `.exe` para Windows. O mesmo comando prepara os dois.
 
