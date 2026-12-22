@@ -22,6 +22,16 @@ export async function ate(f, max = 8000) {
   return v;
 }
 
+/** O Windows ainda segura a pasta um instante depois de o programa fechar, e o maxRetries do Node não espera por isso. Se nunca a largar, o teste falha. */
+export async function apaga(d, max = 20000) {
+  for (const t = Date.now(); ; await dorme(200))
+    try {
+      return fs.rmSync(d, { recursive: true, force: true });
+    } catch (e) {
+      if (!['EBUSY', 'EPERM', 'ENOTEMPTY', 'EACCES'].includes(e.code) || Date.now() - t > max) throw e;
+    }
+}
+
 const noWindows = ['ProgramFiles(x86)', 'ProgramFiles']
   .flatMap(v => ['Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe'].map(p => `${process.env[v]}/${p}`))
   .find(f => windows && fs.existsSync(f));
@@ -71,8 +81,7 @@ export async function abre(t, { env = {}, def = {}, prep = () => {} } = {}) {
     s.kill();
     await new Promise(r => (s.exitCode === null && s.signalCode === null ? s.once('exit', r) : r()));
     for (const f of LIGADAS) fs.rmSync(`${d}/${f}`, { force: true });
-    /* só a ligação, nunca o que está do outro lado */ if (LIGADAS.every(f => !fs.existsSync(`${d}/${f}`)))
-      fs.rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+    /* só a ligação, nunca o que está do outro lado */ if (LIGADAS.every(f => !fs.existsSync(`${d}/${f}`))) await apaga(d);
   });
   const url = await new Promise((ok, mau) => {
       s.stdout.once('data', x => ok(String(x).trim()));
