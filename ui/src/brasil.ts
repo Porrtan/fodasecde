@@ -22,12 +22,52 @@ inscrição:inscrição xerox:fotocópia grampeador:agrafador pedágio:portagem 
 funcionário:funcionário seção:secção seções:secções retornar:devolver suporte:apoio`;
 export const BR = new Map<string, string>();
 // Palavras ambíguas (corretas em PT-PT com outro sentido) ficam de fora para não incomodar.
-const AMBIGUAS = new Set(['cheque', 'concreto', 'calçada', 'terno', 'excluir', 'excluído', 'excluída', 'excluídos', 'excluídas', 'exclua', 'exclusão', 'excluindo', 'retornar', 'suporte', 'download', 'delete', 'salva', 'salvas', 'trilhão', 'fato', 'fatos', 'time', 'times', 'baixar', 'baixe', 'você', 'vocês', 'conectar', 'conectado', 'conectada', 'aposentado', 'arquivos', 'cadastro', 'cadastros']);
-for (const p of L.split(/\s+/)) { const [a, b] = p.split(':'); if (a && b && a !== b && !AMBIGUAS.has(a)) BR.set(a, b.replace(/_/g, ' ')); }
+const AMBIGUAS = new Set([
+  'cheque',
+  'concreto',
+  'calçada',
+  'terno',
+  'excluir',
+  'excluído',
+  'excluída',
+  'excluídos',
+  'excluídas',
+  'exclua',
+  'exclusão',
+  'excluindo',
+  'retornar',
+  'suporte',
+  'download',
+  'delete',
+  'salva',
+  'salvas',
+  'trilhão',
+  'fato',
+  'fatos',
+  'time',
+  'times',
+  'baixar',
+  'baixe',
+  'você',
+  'vocês',
+  'conectar',
+  'conectado',
+  'conectada',
+  'aposentado',
+  'arquivos',
+  'cadastro',
+  'cadastros',
+]);
+for (const p of L.split(/\s+/)) {
+  const [a, b] = p.split(':');
+  if (a && b && a !== b && !AMBIGUAS.has(a)) BR.set(a, b.replace(/_/g, ' '));
+}
 /** “está carregando” → “está a carregar”. */
-export const GERUNDIO = /(?<![\p{L}])(estou|está|estás|estamos|estão|estava|estavam|esteja|estar)\s+(\p{L}+?)(ando|endo|indo)(?![\p{L}])/giu;
+export const GERUNDIO =
+  /(?<![\p{L}])(estou|está|estás|estamos|estão|estava|estavam|esteja|estar)\s+(\p{L}+?)(ando|endo|indo)(?![\p{L}])/giu;
 export const infinitivo = (raiz: string, t: string) => raiz + ({ ando: 'ar', endo: 'er', indo: 'ir' } as any)[t.toLowerCase()];
 /** “Carregando…” sozinho é brasileiro; “carregando no botão, abre o menu” é português correto. */
 export const GERUNDIO_SO = /^\s*(\p{L}+?)(ando|endo|indo)(?=(?:\s+\p{L}+){0,3}\s*(?:\.\.\.|…)\s*$)/iu;
 /** “Arquivo” também existe em Portugal (o arquivo municipal); aqui só se corrige quando significa ficheiro. */
-export const ARQUIVO = /(?:salv|guard|abr|envi|carreg|anex|selecion|escolh|baix|transfer|import|export|delet|elimin|renome)\p{L}*\s+(?:o|os|um|uns|seu|seus|este|estes|novo)?\s*(arquivos?)(?!\p{L})|(arquivos?)\s+(?:pdf|csv|xml|excel|zip|png|jpe?g)(?!\p{L})/giu;
+export const ARQUIVO =
+  /(?:salv|guard|abr|envi|carreg|anex|selecion|escolh|baix|transfer|import|export|delet|elimin|renome)\p{L}*\s+(?:o|os|um|uns|seu|seus|este|estes|novo)?\s*(arquivos?)(?!\p{L})|(arquivos?)\s+(?:pdf|csv|xml|excel|zip|png|jpe?g)(?!\p{L})/giu;
