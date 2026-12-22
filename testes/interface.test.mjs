@@ -50,6 +50,12 @@ describe('texto por guardar', { concurrency: 3 }, () => {
     await x.vai(); assert.ok(await ate(async () => (await x.abas()).length === 2)); await x.pg.locator('.aba .nome', { hasText: 'a.txt' }).click(); solta(); assert.ok(await ate(async () => (await x.abas()).length === 3)); await dorme(300);
     assert.equal(await x.pg.locator('.aba.on .nome').textContent(), 'a.txt'); assert.match(await x.texto(), /a texto/); assert.deepEqual(await x.abas(), ['a.txt', 'b.txt', 'c.txt']); await x.pg.locator('.aba .nome', { hasText: 'c.txt' }).click(); assert.match(await x.texto(), /c texto/); assert.deepEqual(x.erros, []);
   });
+  it('escrever no primeiro separador enquanto os outros carregam não o tira da frente', op, async t => {
+    const x = await abre(t); for (const n of 'abc') await x.abre(n + '.txt'); await ate(() => x.def()['abas:' + ui(x.P)]?.length === 3);
+    let solta; const espera = new Promise(r => { solta = r; }); await x.pg.route('**/api/fs/ler?*b.txt*', async r => { await espera; await r.continue(); });
+    await x.vai(); assert.ok(await ate(async () => (await x.abas()).length === 1)); await x.escreve('MEU '); solta(); assert.ok(await ate(async () => (await x.abas()).length === 3)); await dorme(300);
+    assert.equal(await x.pg.locator('.aba.on .nome').textContent(), 'a.txt'); assert.match(await x.texto(), /MEU/); assert.deepEqual(await x.abas(), ['a.txt', 'b.txt', 'c.txt']); assert.deepEqual(x.erros, []);
+  });
   it('fechar sem guardar deita fora o rascunho', op, async t => {
     const x = await abre(t); await x.abre('a.txt'); await x.escreve('fora '); await ate(() => x.rascunhos() === 1); await x.pg.keyboard.press('Control+w'); await x.pg.getByRole('button', { name: 'Não guardar' }).click(); assert.ok(await ate(() => x.rascunhos() === 0)); await x.abre('a.txt'); assert.doesNotMatch(await x.texto(), /fora/);
   });

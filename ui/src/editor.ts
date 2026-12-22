@@ -116,7 +116,7 @@ function trocarMeio(v: EditorView, novo: string) {
 function linhaEnorme(t: string) { for (let i = 0; i < t.length;) { const j = t.indexOf('\n', i), f = j < 0 ? t.length : j; if (f - i > 50000) return true; i = f + 1; } return false; }
 let ultReposta: Aba | null = null;
 function colocar(a: Aba, o: Opcoes) {
-  if (o.repor) { const g = grupos.atual, fica = !!g.ativa && g.ativa !== ultReposta; g.juntar(a, false, fica); if (!fica) ultReposta = a; return; }
+  if (o.repor) { const g = grupos.atual; if (!g.ativa) g.mexido = false; const fica = !!g.ativa && (g.mexido || g.ativa !== ultReposta); g.juntar(a, false, fica); if (!fica) ultReposta = a; return; }
   const g = o.aoLado ? grupos.segundo() : grupos.atual;
   const p = o.previa && g.abas.find(x => x.previa && !x.suja);
   g.juntar(a, o.focar !== false); if (p) g.fechar(p, true);
