@@ -12,7 +12,7 @@ import (
 
 // Compara o verificador próprio com o Hunspell do sistema em formas certas e estragadas.
 func TestHunspellIgual(t *testing.T) {
-	for _, l := range [][2]string{{"assets/pt_PT.aff", "assets/pt_PT.dic"}, {"/usr/share/hunspell/en_US.aff", "/usr/share/hunspell/en_US.dic"}} {
+	for _, l := range [][2]string{{"assets/pt_PT.aff", "assets/pt_PT.dic"}, {"assets/pt_BR.aff", "assets/pt_BR.dic"}, {"/usr/share/hunspell/en_US.aff", "/usr/share/hunspell/en_US.dic"}} {
 		if _, err := os.Stat(l[1]); err != nil {
 			t.Logf("sem %s: não comparado", l[1])
 			continue

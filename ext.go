@@ -261,7 +261,11 @@ func apiExtInstalar(w http.ResponseWriter, r *http.Request) {
 		}
 		vsix = f.Name()
 	}
-	e, err := extrairVsix(vsix)
+	espera := ""
+	if q.Ficheiro == "" {
+		espera = strings.ToLower(q.Namespace + "." + q.Name)
+	}
+	e, err := extrairVsix(vsix, espera)
 	if err != nil {
 		falhar(w, 400, err.Error())
 		return
@@ -280,7 +284,29 @@ func somaPublicada(u string) string {
 	}
 	return strings.ToLower(reSoma.FindString(string(b)))
 }
-func extrairVsix(c string) (*extensao, error) {
+
+// O leitor de PDF é a única extensão cujos scripts correm: só serve o que está publicado no Open VSX.
+const idPDF = "tomoki1207.pdf"
+
+func pdfOficial(c, versao string) bool {
+	if !parte.MatchString(versao) {
+		return false
+	}
+	f, err := os.Open(c)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return false
+	}
+	s := somaPublicada(fmt.Sprintf("%s/api/tomoki1207/pdf/%s/file/%s-%s.sha256", lojaExt, versao, idPDF, versao))
+	return s != "" && s == hex.EncodeToString(h.Sum(nil))
+}
+
+// extrairVsix instala o pacote. Com "espera", o pacote tem de ser essa extensão e não outra a fazer-se passar por ela.
+func extrairVsix(c, espera string) (*extensao, error) {
 	z, err := zip.OpenReader(c)
 	if err != nil {
 		return nil, errors.New("o ficheiro não é um .vsix válido")
@@ -325,6 +351,12 @@ func extrairVsix(c string) (*extensao, error) {
 	e := lerExt(tmp)
 	if e == nil || !e.importavel {
 		return nil, errors.New("esta extensão não traz temas nem ícones que o FodaSeCode possa usar")
+	}
+	if espera != "" && e.ID != espera {
+		return nil, errors.New("o pacote diz ser outra extensão: " + e.ID)
+	}
+	if e.ID == idPDF && !pdfOficial(c, e.Versao) {
+		return nil, errors.New("não consegui confirmar que este é o leitor de PDF oficial. Verifique a ligação à Internet ou use o ficheiro do Open VSX")
 	}
 	return colocar(tmp)
 }

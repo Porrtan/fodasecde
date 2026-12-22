@@ -213,7 +213,9 @@ func iniciarServidor(porta int, projeto string) (string, error) {
 		w.Header().Set("Cache-Control", "max-age=3600")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		// Uma página de uma extensão não pode correr scripts com acesso à API. O leitor de PDF é a exceção: só funciona assim.
-		if !strings.HasPrefix(path.Clean("/"+r.PathValue("caminho")), "/tomoki1207.pdf/") {
+		if strings.HasPrefix(path.Clean("/"+r.PathValue("caminho")), "/"+idPDF+"/") {
+			w.Header().Set("Content-Security-Policy", cspPDF)
+		} else {
 			w.Header().Set("Content-Security-Policy", semScripts)
 		}
 		servirDentro(w, r, filepath.Join(dataDir, "extensoes"), r.PathValue("caminho"))
@@ -240,6 +242,7 @@ func iniciarServidor(porta int, projeto string) (string, error) {
 		}
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", cspPagina())
 		http.ServeFile(w, r, filepath.Join(appDir, "ui", "dist", "app.html"))
 	})
 
@@ -282,6 +285,15 @@ func servirDentro(w http.ResponseWriter, r *http.Request, raiz, rel string) {
 var defMu sync.Mutex
 
 const semScripts = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+
+// Sem 'unsafe-eval', um PDF feito para isso não consegue correr código no pdf.js antigo desta extensão (CVE-2024-4367).
+const cspPDF = "default-src 'none'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+
+// cspPagina é a segunda barreira da página principal: só corre os scripts do programa e não fala com o exterior.
+// As imagens do Open VSX são os ícones da procura de temas; os endereços em localhost são a pré-visualização.
+func cspPagina() string {
+	return fmt.Sprintf("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https://open-vsx.org https://openvsx.eclipsecontent.org; media-src 'self' data: blob:; connect-src 'self' ws://localhost:%[1]d ws://127.0.0.1:%[1]d; worker-src 'self' blob:; frame-src 'self' http://localhost:* http://127.0.0.1:*; base-uri 'none'; form-action 'none'; object-src 'none'", portaServidor)
+}
 
 func ficheiroDef() string    { return filepath.Join(dataDir, "definicoes.json") }
 func ficheiroDefAnt() string { return filepath.Join(dataDir, "definicoes.anterior.json") }

@@ -91,17 +91,10 @@ func apiLerFicheiro(w http.ResponseWriter, r *http.Request) {
 		falhar(w, 500, err.Error())
 		return
 	}
-	// Ficheiros que não são UTF-8 abrem só para leitura, para nunca estragar a codificação.
-	if bytes.IndexByte(b[:min(len(b), 8000)], 0) >= 0 {
-		res["binario"] = true
-	} else if utf8.Valid(b) {
-		res["texto"] = string(b)
+	if t, cod, ok := lerTexto(b); ok {
+		res["texto"], res["cod"] = t, cod
 	} else {
-		rs := make([]rune, len(b))
-		for i, x := range b {
-			rs[i] = rune(x)
-		}
-		res["texto"], res["latin1"] = string(rs), true
+		res["binario"] = true
 	}
 	responderCru(w, res)
 }
@@ -183,9 +176,8 @@ func gravarAtomico(c string, b []byte, modo fs.FileMode) error {
 
 func apiGravar(w http.ResponseWriter, r *http.Request) {
 	var q struct {
-		Caminho, Texto string
-		Mtime          int64
-		Latin1         bool
+		Caminho, Texto, Cod string
+		Mtime               int64
 	}
 	if !ler(w, r, &q) {
 		return
@@ -194,16 +186,10 @@ func apiGravar(w http.ResponseWriter, r *http.Request) {
 		falhar(w, 409, "o ficheiro mudou no disco")
 		return
 	}
-	b := []byte(q.Texto)
-	if q.Latin1 {
-		b = b[:0]
-		for _, x := range q.Texto {
-			if x > 255 {
-				falhar(w, 400, "este ficheiro está em Latin-1 e não suporta o carácter "+string(x))
-				return
-			}
-			b = append(b, byte(x))
-		}
+	b, err := escreverTexto(q.Texto, q.Cod)
+	if err != nil {
+		falhar(w, 400, err.Error())
+		return
 	}
 	if q.Mtime == 0 { // novo ou apagado entretanto: a pasta também pode já não existir
 		os.MkdirAll(filepath.Dir(q.Caminho), 0o755)
@@ -416,9 +402,14 @@ func apiProcurar(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				b, err := os.ReadFile(p)
-				if err != nil || bytes.IndexByte(b[:min(len(b), 4000)], 0) >= 0 {
+				if err != nil {
 					continue
 				}
+				texto, _, ok := lerTexto(b)
+				if !ok {
+					continue
+				}
+				b = []byte(texto)
 				if comRegex {
 					b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
 				}

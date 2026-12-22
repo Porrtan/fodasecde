@@ -143,6 +143,15 @@ func texto(z *zip.Reader, n string) string {
 	b, _ := io.ReadAll(f)
 	return strings.TrimSpace(string(b))
 }
+
+// tamanhoKB é o espaço que a instalação ocupa, para a lista de aplicações do Windows.
+func tamanhoKB(z *zip.Reader) uint32 {
+	n := uint64(0)
+	for _, f := range z.File {
+		n += f.UncompressedSize64
+	}
+	return uint32(n >> 10)
+}
 func copiar(de, para string) error {
 	b, err := os.ReadFile(de)
 	if err != nil {
@@ -268,6 +277,9 @@ func main() {
 	}
 	if k, _, err := registry.CreateKey(registry.CURRENT_USER, chave, registry.SET_VALUE); err == nil {
 		k.SetStringValue("DisplayName", "FodaSeCode")
+		k.SetStringValue("DisplayVersion", v)
+		k.SetStringValue("Publisher", "Porrtan")
+		k.SetDWordValue("EstimatedSize", tamanhoKB(z))
 		k.SetStringValue("DisplayIcon", exe)
 		k.SetStringValue("InstallLocation", base)
 		k.SetStringValue("UninstallString", `"`+des+`" -desinstalar`)

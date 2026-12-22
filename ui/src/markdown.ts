@@ -1,11 +1,24 @@
 // Leitura de ficheiros Markdown já formatados, ao lado do texto.
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
-import { api, app, aviso, base, btIcone, espera, h, junto, ouvir, pasta, qs, tenta, urlFicheiro } from './util';
+import { api, app, aviso, base, btIcone, espera, h, icone, junto, ouvir, pasta, qs, tenta, urlFicheiro } from './util';
 import { abrir, editores } from './editor';
 import { copiar, grupos } from './grupos';
 
-export const paraHtml = (t: string): HTMLElement => { const e = h('div.md'); e.innerHTML = DOMPurify.sanitize(marked.parse(t, { async: false, gfm: true }) as string, { FORBID_TAGS: ['style', 'form', 'input', 'iframe'], FORBID_ATTR: ['style'] }); e.querySelectorAll('pre').forEach((p: HTMLElement) => p.append(btIcone('copy', 'Copiar', () => { copiar(p.querySelector('code')?.textContent || ''); aviso('Copiado.'); }, 13))); return e; };
+const LIMPO = { FORBID_TAGS: ['style', 'form', 'input', 'iframe', 'svg', 'math', 'video', 'audio', 'picture', 'source', 'track'], FORBID_ATTR: ['style', 'srcset', 'background', 'poster'] };
+const deFora = (s: string) => { try { const u = new URL(s, location.href); return /^https?:$/.test(u.protocol) && u.host !== location.host ? u.href : ''; } catch { return ''; } };
+/** Uma imagem de outro sítio diz a quem lá está que o texto foi aberto, e pode levar dados no endereço: só se vê no navegador, e a pedido. */
+function imagemDeFora(i: HTMLImageElement, u: string) {
+  const abre = (e: Event) => { e.preventDefault(); e.stopPropagation(); api('/api/abrir', { URL: u }).catch(() => {}); };
+  return h('button.img-fora', { type: 'button', title: 'Abrir no navegador: ' + u, onclick: abre }, icone('image', 13), i.alt || new URL(u).host);
+}
+export const paraHtml = (t: string): HTMLElement => {
+  // O DOMParser não descarrega nada: as imagens de fora saem antes de o texto chegar à página.
+  const d = new DOMParser().parseFromString(DOMPurify.sanitize(marked.parse(t, { async: false, gfm: true }) as string, LIMPO), 'text/html');
+  d.querySelectorAll('img').forEach(i => { const u = deFora(i.getAttribute('src') || ''); if (u) i.replaceWith(imagemDeFora(i, u)); });
+  const e = h('div.md'); e.append(...d.body.childNodes); e.querySelectorAll('pre').forEach((p: HTMLElement) => p.append(btIcone('copy', 'Copiar', () => { copiar(p.querySelector('code')?.textContent || ''); aviso('Copiado.'); }, 13)));
+  return e;
+};
 export const eMarkdown = (c?: string) => !!c && /\.(md|markdown|mdown)$/i.test(c);
 const fica = (de: string, r: string) => { const l: string[] = []; for (const x of junto(r.startsWith('/') ? app.projeto : pasta(de), r).split('/')) if (x === '..') l.pop(); else if (x && x !== '.') l.push(x); return '/' + l.join('/'); };
 const ancora = (t: string) => t.toLowerCase().trim().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-');

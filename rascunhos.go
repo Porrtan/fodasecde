@@ -17,8 +17,10 @@ import (
 // para não se perder se a janela for abaixo ou faltar a luz.
 type rascunho struct {
 	Caminho, Texto string
-	Mtime          int64 // a versão do disco em que o texto começou a ser mudado
-	Latin1, Novo   bool  // Novo: ainda não existe no disco
+	Mtime          int64  // a versão do disco em que o texto começou a ser mudado
+	Cod            string // a codificação do ficheiro (ver codificacao.go)
+	Latin1         bool   // como as versões até à 1.0.0 diziam Cod "latin1"
+	Novo           bool   // ainda não existe no disco
 	Quando         int64
 }
 
@@ -29,13 +31,17 @@ func ficheiroRascunho(c string) string {
 }
 func lerRascunho(f string) (r rascunho, ok bool) {
 	b, err := os.ReadFile(f)
-	return r, err == nil && json.Unmarshal(b, &r) == nil && r.Caminho != ""
+	ok = err == nil && json.Unmarshal(b, &r) == nil && r.Caminho != ""
+	if r.Latin1 && r.Cod == "" {
+		r.Cod = "latin1"
+	}
+	return
 }
 
 func apiRascunho(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		x, ok := lerRascunho(ficheiroRascunho(r.URL.Query().Get("c")))
-		responderCru(w, map[string]any{"ha": ok, "texto": x.Texto, "mtime": x.Mtime, "latin1": x.Latin1, "novo": x.Novo})
+		responderCru(w, map[string]any{"ha": ok, "texto": x.Texto, "mtime": x.Mtime, "cod": x.Cod, "novo": x.Novo})
 		return
 	}
 	var q struct {

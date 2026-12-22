@@ -98,7 +98,9 @@ Em TypeScript, JavaScript, Vue, PHP e Python a definição é exata. Nas outras 
 
 **Formatar:** `Shift+Alt+F` arruma o ficheiro com o Prettier (JavaScript, TypeScript, Vue, HTML, CSS, JSON, YAML, Markdown e PHP), respeitando as regras do projeto se as houver. Go, Rust e Python usam o formatador da linguagem, se estiver instalado. Nas Definições pode ligar "Formatar ao guardar", que vem desligado.
 
-**Ler Markdown:** num ficheiro `.md`, o ícone do livro no topo, ou `Ctrl+Shift+V`, abre-o formatado ao lado e acompanha o que escreve.
+**Ler Markdown:** num ficheiro `.md`, o ícone do livro no topo, ou `Ctrl+Shift+V`, abre-o formatado ao lado e acompanha o que escreve. As imagens da Internet aparecem como um botão que as abre no navegador: carregá-las sozinho diria ao outro sítio que abriu o texto.
+
+**Codificação:** a barra de baixo mostra a do ficheiro. Além de UTF-8, abre e grava UTF-16 (o que o PowerShell do Windows cria com `>`) e Windows-1252, sem a mudar.
 
 **Minimapa:** à direita. Clique ou arraste para andar no ficheiro. Mostra também as alterações do git e os erros.
 
@@ -186,7 +188,7 @@ O FodaSeCode lê `.nvmrc`, `package.json` e o ficheiro de bloqueio de cada proje
 
 O painel **Node e scripts** mostra as frameworks detetadas, os scripts e os avisos. Se faltar uma versão do Node, propõe instalá-la com o nvm.
 
-## Corretor de português de Portugal
+## Corretor de português
 
 Verifica mensagens no código, textos de HTML e Vue e mensagens de commit. Ignora nomes de variáveis e frases em inglês.
 
@@ -195,6 +197,8 @@ Verifica mensagens no código, textos de HTML e Vue e mensagens de commit. Ignor
 
 Clique na palavra para ver sugestões ou juntá-la ao dicionário. Nas definições pode incluir também os comentários.
 
+**Português do Brasil:** nas Definições, em **Português do corretor**, escolha Brasil. As formas brasileiras deixam de ser assinaladas. Se o seu sistema estiver em português do Brasil, já começa assim.
+
 ## Temas
 
 `Ctrl+Alt+T` muda de tema e mostra o resultado enquanto escolhe. No painel **Temas e extensões**:
@@ -202,7 +206,7 @@ Clique na palavra para ver sugestões ou juntá-la ao dicionário. Nas definiç�
 - **Instalados:** os seus temas, incluindo os que trouxer do VS Code.
 - **Mais temas:** procura e instala a partir do Open VSX.
 - **VS Code:** o estado de cada extensão que tem no VS Code.
-- O botão do topo instala um ficheiro `.vsix`.
+- O botão do topo instala um ficheiro `.vsix`. O leitor de PDF só é aceite se for igual ao publicado no Open VSX, por isso precisa de Internet nesse momento.
 
 ## As suas extensões do VS Code
 
