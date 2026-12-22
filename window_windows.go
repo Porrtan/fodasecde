@@ -55,6 +55,19 @@ func guardarJanela() {
 	os.WriteFile(ficheiroJanela(), b, 0o644)
 }
 
+// Num ecrã mais pequeno do que a janela, a barra com o X ficava fora de vista: aí abre maximizada.
+func caberNoEcra(g *geometria) {
+	r := [4]int32{}
+	if ok, _, _ := user32.NewProc("SystemParametersInfoW").Call(0x30 /* SPI_GETWORKAREA */, 0, uintptr(unsafe.Pointer(&r)), 0); ok != 0 {
+		g.ajustar(int(r[2]-r[0]), int(r[3]-r[1]))
+	}
+}
+func (g *geometria) ajustar(l, a int) {
+	if l > 0 && a > 0 && (g.W > l || g.H > a) {
+		g.W, g.H, g.Max = min(g.W, l*9/10), min(g.H, a*9/10), 1
+	}
+}
+
 func semWebView() {
 	dizer("Falta o WebView2, o componente do Windows que desenha a janela.\nVou abrir a página da Microsoft para o instalar. Depois abra o FodaSeCode outra vez.")
 	abrirFora("https://go.microsoft.com/fwlink/p/?LinkId=2124703")
@@ -64,12 +77,17 @@ func correrJanela(url string) {
 	id, _ := windows.UTF16PtrFromString("FodaSeCode")
 	shell32.NewProc("SetCurrentProcessExplicitAppUserModelID").Call(uintptr(unsafe.Pointer(id)))
 	g := geometria{1360, 860, 0}
+	if d, _, _ := user32.NewProc("GetDpiForSystem").Call(); d > 96 { // as medidas são em píxeis do ecrã
+		g.W, g.H = g.W*int(d)/96, g.H*int(d)/96
+	}
+	omissao := g
 	if b, err := os.ReadFile(ficheiroJanela()); err == nil {
 		json.Unmarshal(b, &g)
 	}
 	if g.W < 600 || g.H < 400 {
-		g.W, g.H = 1360, 860
+		g.W, g.H = omissao.W, omissao.H
 	}
+	caberNoEcra(&g)
 	if v, err := webviewloader.GetInstalledVersion(); err != nil || v == "" {
 		semWebView()
 		return

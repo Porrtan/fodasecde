@@ -31,6 +31,19 @@ jobs:
           mkdir pacote; mv distribuir/saida/9.0.0/*-instalar.exe distribuir/saida/9.0.1/*windows* pacote/; ls -l pacote
       - uses: actions/upload-artifact@v4
         with: { name: pacote, path: pacote, retention-days: 3, compression-level: 0 }
+  motor:
+    strategy:
+      fail-fast: false
+      matrix: { so: [windows-2022, windows-2025] }
+    runs-on: ${{ matrix.so }}
+    timeout-minutes: 15
+    env: { CGO_ENABLED: 0 }
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: go test .
   experimentar:
     needs: instalador
     strategy:
@@ -41,18 +54,18 @@ jobs:
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: { go-version-file: go.mod }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: actions/download-artifact@v4
         with: { name: pacote, path: pacote }
       - run: npm install --no-save --no-audit --no-fund --prefix testes playwright-core@1.63.0
+      - name: Deixar o teste controlar a janela (o WebView2 novo não aceita a variável de ambiente)
+        run: |
+          $k = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Force $k | Out-Null
+          Set-ItemProperty $k 'fodasecode.exe' '--remote-debugging-port=9222'
       - run: node testes/windows.mjs pacote
-      - name: Testes do motor
-        if: always()
-        env: { CGO_ENABLED: 0 }
-        run: go test .
+        timeout-minutes: 15
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'imagens-${{ matrix.so }}', path: imagens, retention-days: 7, if-no-files-found: ignore }
