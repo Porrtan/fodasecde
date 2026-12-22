@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Verifica o código antes de enviar: tipos da interface, análise e testes do Go, e compilação para Windows.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+export PATH="$PWD/.tools/go/bin:$PWD/.tools/node/bin:$PATH" GOPATH="$PWD/.tools/gopath" GOCACHE="$PWD/.tools/gocache" GOFLAGS=-modcacherw CGO_LDFLAGS_ALLOW='-l:.*'
+case "$(uname -s)" in MINGW*|MSYS*) GOPATH=$(cygpath -w "$GOPATH"); GOCACHE=$(cygpath -w "$GOCACHE"); export CGO_ENABLED=0 ;; esac
+node ui/node_modules/typescript/bin/tsc -p ui
+m=$(gofmt -l *.go distribuir); [ -z "$m" ] || { echo "Por formatar (corra gofmt -w): $m" >&2; exit 1; }
+go vet ./...; go test ./...
+GOOS=windows CGO_ENABLED=0 go vet . ./distribuir/instalador-windows
+echo "Está tudo bem."

@@ -1,0 +1,20 @@
+# Descarregado ou gerado por preparar.sh e construir.sh
+/.tools/
+node_modules/
+/ui/dist/
+/fodasecode
+*.exe
+/assets/en.*
+/distribuir/saida/
+
+# Projetos, definições e extensões de cada pessoa
+/dados/
+
+# Nunca enviar chaves
+chave-de-assinatura*
+*.pem
+*.key
+.env*
+
+# Nome antigo do programa
+/lume

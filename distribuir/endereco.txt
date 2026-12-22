@@ -1,0 +1,3 @@
+# Endereço onde ficam as atualizações, na linha a seguir (sem #). Exemplo com o GitHub:
+# https://github.com/UTILIZADOR/REPOSITORIO/releases/latest/download
+https://raw.githubusercontent.com/Porrtan/fodasecde/versoes

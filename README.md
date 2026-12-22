@@ -1,22 +1,67 @@
 # FodaSeCode
 
-Editor de código leve para Linux e Windows, com Git, terminal, Docker, sugestões e deteção de erros.
+Editor de código leve para Linux e Windows: motor em Go, interface em TypeScript, uma janela nativa e sem Electron. O que o programa faz está no [manual](MANUAL.md).
 
-## Descarregar a versão 1.0.0
+## Começar
 
-| Sistema | Ficheiro |
-|---|---|
-| Windows 10 (versão 1809) ou 11, 64 bits | [FodaSeCode-1.0.0-instalar.exe](https://raw.githubusercontent.com/Porrtan/fodasecde/versoes/FodaSeCode-1.0.0-instalar.exe) |
-| Linux 64 bits (Ubuntu 22.04, Debian 12, Fedora 36 ou mais recente) | [FodaSeCode-1.0.0.run](https://raw.githubusercontent.com/Porrtan/fodasecde/versoes/FodaSeCode-1.0.0.run) |
-
-**Windows:** abra o ficheiro. Se aparecer "O Windows protegeu o seu PC", carregue em **Mais informações → Executar mesmo assim**. O aviso aparece porque o programa não tem uma assinatura paga.
-
-**Linux:** na pasta onde guardou o ficheiro, corra:
+**1. Instale o que falta no sistema.** Em Ubuntu ou Debian:
 
 ```bash
-bash FodaSeCode-1.0.0.run
+sudo apt install git curl gcc libc6-dev xz-utils libwebkit2gtk-4.1-0 libhunspell-1.7-0
 ```
 
-Instala-se só para si, sem administrador. Quando houver uma versão nova, o próprio programa avisa.
+Em Fedora:
 
-O resto está no [manual](MANUAL.md).
+```bash
+sudo dnf install git curl gcc xz webkit2gtk4.1 hunspell
+```
+
+Em Windows, instale o [Git para Windows](https://git-scm.com/download/win) e corra os comandos seguintes no **Git Bash**.
+
+**2. Prepare a pasta.** Descarrega o Go, o Node e as bibliotecas só para dentro dela (cerca de 1 GB):
+
+```bash
+./preparar.sh
+```
+
+**3. Abra:**
+
+```bash
+./fodasecode
+```
+
+Esta cópia guarda as definições em `dados/`, à parte da versão instalada, e não recebe atualizações.
+
+## Trabalhar
+
+| Comando | Para quê |
+|---|---|
+| `./construir.sh` | Compila tudo. Com `ui` ou `go`, só essa parte |
+| `./verificar.sh` | Tipos, testes e compilação para Windows. Corra antes de enviar |
+| `./fodasecode -servir -porta 8100` | Abre no navegador em vez da janela, útil para ver a consola |
+
+Cada mudança vai no seu ramo:
+
+```bash
+git switch -c o-que-vou-mudar
+```
+
+Depois de a enviar, abra um *pull request* para `main`.
+
+## Onde está cada coisa
+
+| Ficheiros | O que fazem |
+|---|---|
+| `main.go`, `server.go` | Arranque e pedidos da interface |
+| `fs.go`, `projetos.go`, `node.go`, `net.go`, `ext.go` | Ficheiros, projetos, Node, sites e Docker, extensões |
+| `proc.go`, `ram.go` | Terminais, servidores de linguagem e proteção da RAM |
+| `atualizar.go` | Atualizações |
+| `*_linux.go`, `*_windows.go`, `caminhos.go` | O que muda entre sistemas |
+| `ui/src/` | A interface |
+| `distribuir/` | Instaladores e publicação |
+
+**Caminhos em Windows:** a interface vê sempre `/c:/Users/…`. A conversão faz-se em `caminhos.go`; não a repita noutros sítios.
+
+## Lançar versões
+
+Só quem tem a chave de assinatura pode lançar versões. Os passos estão em [distribuir/LEIA-ME.md](distribuir/LEIA-ME.md).
