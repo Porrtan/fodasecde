@@ -121,3 +121,21 @@ func TestCorretorPorIdioma(t *testing.T) {
 		}
 	}
 }
+
+// O texto do dicionário traz as abreviaturas com ponto, e as siglas com minúsculas pelo meio também se escrevem em maiúsculas.
+func TestAbreviaturasESiglas(t *testing.T) {
+	d := abrirDicio("assets/pt_BR.aff", "assets/pt_BR.dic")
+	for p, certa := range map[string]bool{"aprox.": true, "Aprox.": true, "APROX.": true, "aprox": false, "casa.": true, "casa...": true, "xqzt.": false, "GHz": true, "GHZ": true, "Ghz": false} {
+		if d.certa(p) != certa {
+			t.Errorf("%q: %v", p, !certa)
+		}
+	}
+	n := 0
+	for p := range d.pal {
+		if strings.HasSuffix(p, ".") && !d.certa(p) && !(d.proibida != 0 && d.tem(p, d.proibida)) {
+			if n++; n < 10 {
+				t.Errorf("%q está no dicionário e foi recusada", p)
+			}
+		}
+	}
+}

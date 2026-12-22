@@ -20,6 +20,7 @@ type afixo struct {
 }
 type dicio struct {
 	pal      map[string]string  // palavra -> marcas
+	mistas   map[string]bool    // as que têm maiúsculas pelo meio (“GHz”), tal como ficam TODAS EM MAIÚSCULAS
 	suf, pre map[string][]afixo // pelo texto que acrescentam
 	maxS     int
 	maxP     int
@@ -79,7 +80,7 @@ func abrirDicio(aff, dic string) *dicio {
 		return nil
 	}
 	defer f.Close()
-	d := &dicio{pal: map[string]string{}, suf: map[string][]afixo{}, pre: map[string][]afixo{}}
+	d := &dicio{pal: map[string]string{}, mistas: map[string]bool{}, suf: map[string][]afixo{}, pre: map[string][]afixo{}}
 	cruza := map[string]bool{}
 	for s := bufio.NewScanner(f); s.Scan(); {
 		c := strings.Fields(strings.TrimPrefix(s.Text(), "\uFEFF"))
@@ -145,6 +146,9 @@ func abrirDicio(aff, dic string) *dicio {
 			p, m = p[:i+1], p[i+2:]
 		}
 		d.pal[p] += m + "\x00" // a mesma palavra pode ter várias entradas
+		if min, mai := strings.ToLower(p), strings.ToUpper(p); p != min && p != mai && p != titulo(min) && (d.proibida == 0 || !strings.ContainsRune(m, d.proibida)) {
+			d.mistas[mai] = true
+		}
 	}
 	return d
 }
@@ -225,7 +229,7 @@ func (d *dicio) certaSo(p string) bool {
 		return false
 	}
 	if strings.ToUpper(p) == p { // TUDO EM MAIÚSCULAS
-		return d.forma(min) || d.forma(titulo(min))
+		return d.forma(min) || d.forma(titulo(min)) || d.mistas[p]
 	}
 	return unicode.IsUpper(r[0]) && string(r[1:]) == strings.ToLower(string(r[1:])) && d.forma(min)
 }
@@ -243,8 +247,9 @@ func numero(p string) bool {
 	return !sep
 }
 func (d *dicio) certaParte(p string) bool {
-	p = strings.TrimRight(p, ".")
-	return p == "" || numero(p) || d.certaSo(p)
+	s := strings.TrimRight(p, ".")
+	// Uma abreviatura (“aprox.”) está no dicionário com o ponto.
+	return s == "" || numero(s) || d.certaSo(s) || (s != p && d.certaSo(s+"."))
 }
 func (d *dicio) certa(p string) bool {
 	if len(p) > 176 { // o mesmo limite do Hunspell

@@ -9,23 +9,25 @@ case "$(uname -s)-$(uname -m)" in
   MINGW*-x86_64|MSYS*-x86_64) SO=win ;;
   *) echo "Só há suporte para Linux e Windows de 64 bits (x86)." >&2; exit 1 ;;
 esac
+[ $SO = linux ] || TARWIN=$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")/System32/tar.exe # o tar do Windows abre .zip; o do Git não
 falta=(); for c in git curl tar sha256sum; do command -v $c >/dev/null || falta+=($c); done
-if [ $SO = linux ]; then for c in gcc xz; do command -v $c >/dev/null || falta+=($c); done; else command -v unzip >/dev/null || falta+=(unzip); fi
+if [ $SO = linux ]; then for c in gcc xz; do command -v $c >/dev/null || falta+=($c); done; else command -v unzip >/dev/null || [ -x "$TARWIN" ] || falta+=(unzip); fi
 [ ${#falta[@]} = 0 ] || { echo "Falta instalar: ${falta[*]}. Veja os comandos no README.md." >&2; exit 1; }
 mkdir -p .tools; T=$(mktemp -d "$PWD/.tools/novo.XXXX"); trap 'rm -rf "$T"' EXIT
+abrirzip(){ if command -v unzip >/dev/null; then unzip -q "$1" -d "$2"; else "$TARWIN" -xf "$(cygpath -w "$1")" -C "$(cygpath -w "$2")"; fi; }
 baixar(){ curl -fL --progress-bar -o "$T/$2" "$1/$2"; echo "$3  $T/$2" | sha256sum -c --quiet; }
 
 if [ "$(sed -n 1p .tools/go/VERSION 2>/dev/null)" != go$GO ]; then
   echo "Go $GO"; F=go$GO.linux-amd64.tar.gz; [ $SO = linux ] || F=go$GO.windows-amd64.zip
   H=$(curl -fsSL "https://dl.google.com/go/$F.sha256"); baixar https://dl.google.com/go "$F" "${H:0:64}"
-  if [ $SO = linux ]; then tar -xzf "$T/$F" -C "$T"; else unzip -q "$T/$F" -d "$T"; fi
+  if [ $SO = linux ]; then tar -xzf "$T/$F" -C "$T"; else abrirzip "$T/$F" "$T"; fi
   rm -rf .tools/go; mv "$T/go" .tools/go
 fi
 if [ "$(cat .tools/node/versao 2>/dev/null || .tools/node/bin/node -v 2>/dev/null | tr -d v)" != $NODE ]; then
   echo "Node $NODE"; N=node-v$NODE-linux-x64; F=$N.tar.xz; [ $SO = linux ] || { N=node-v$NODE-win-x64; F=$N.zip; }
   U=https://nodejs.org/dist/v$NODE; H=$(curl -fsSL "$U/SHASUMS256.txt" | awk -v f="$F" '$2==f{print $1}'); baixar "$U" "$F" "$H"
   if [ $SO = linux ]; then tar -xJf "$T/$F" -C "$T"
-  else unzip -q "$T/$F" -d "$T"; mkdir -p "$T/$N/bin" "$T/$N/lib"; mv "$T/$N/node.exe" "$T/$N/bin/"; mv "$T/$N/node_modules" "$T/$N/lib/"; fi
+  else abrirzip "$T/$F" "$T"; mkdir -p "$T/$N/bin" "$T/$N/lib"; mv "$T/$N/node.exe" "$T/$N/bin/"; mv "$T/$N/node_modules" "$T/$N/lib/"; fi
   echo $NODE > "$T/$N/versao"; rm -rf .tools/node; mv "$T/$N" .tools/node
 fi
 export PATH="$PWD/.tools/node/bin:$PATH"; NPM=.tools/node/lib/node_modules/npm/bin/npm-cli.js
