@@ -68,7 +68,8 @@ export interface AbaEditor extends Aba {
   caminho: string;
   mtime: number;
   crlf: boolean;
-  /** Codificação no disco; vazio é UTF-8. */ cod: string;
+  /** Codificação no disco; vazio é UTF-8. */
+  cod: string;
   ling: string;
   extras: () => void;
   novo?: boolean;
@@ -76,6 +77,14 @@ export interface AbaEditor extends Aba {
   semRascunho: (deVez?: boolean) => Promise<void>;
   mudar: (c: string) => void;
   recarregar: () => Promise<void>;
+  /** O separador já foi fechado: o que ainda estiver a caminho não lhe deve mexer. */
+  morto?: boolean;
+  /** A data da alteração no disco de que já se avisou. */
+  avisado?: number;
+  comRascunho?: () => void;
+  igualAoApagado?: () => boolean;
+  largar?: () => void;
+  religar?: (servidor: string) => void;
 }
 export const editores = () => grupos.todas().filter((a): a is AbaEditor => 'view' in a);
 export const editorAtivo = () => {
@@ -321,7 +330,7 @@ async function abrir2(c: string, o: Opcoes): Promise<Aba | null> {
 /** Repõe o texto que ficou por guardar da última vez. Se o disco mudou entretanto, guardar pergunta primeiro. */
 function comRascunho(a: AbaEditor, r: any) {
   const t = a.crlf ? r.texto.replace(/\r\n/g, '\n') : r.texto;
-  (a as any).comRascunho();
+  a.comRascunho!();
   if (t === a.view.state.doc.toString()) return void a.semRascunho();
   trocarMeio(a.view, t);
   if (!a.novo && !a.apagado) a.mtime = r.mtime || 1; // 1: o ficheiro tinha sido apagado e entretanto voltou
@@ -466,12 +475,12 @@ async function criarEditor(c: string, f: any, o: Opcoes): Promise<AbaEditor> {
     return a.crlf ? t.replace(/\n/g, '\r\n') : t;
   };
   const guardaRascunho = espera(1000, () => {
-    if ((a as any).morto || parado || !a.suja) return;
+    if (a.morto || parado || !a.suja) return;
     temRascunho = true;
     const x = { Caminho: a.caminho, Texto: texto(), Mtime: a.mtime, Cod: a.cod, Novo: !!a.novo };
     emCurso = emCurso.then(() => api('/api/rascunho', x)).catch(() => {});
   });
-  (a as any).comRascunho = () => {
+  a.comRascunho = () => {
     temRascunho = true;
   };
   a.semRascunho = (deVez = false) => {
@@ -482,7 +491,7 @@ async function criarEditor(c: string, f: any, o: Opcoes): Promise<AbaEditor> {
     return (emCurso = emCurso.then(() => api('/api/rascunho', x)).catch(() => {}));
   };
   a.fechar = () => {
-    (a as any).morto = true;
+    a.morto = true;
     avisoApagado?.remove();
     a.semRascunho();
     a.view.destroy();
@@ -491,7 +500,7 @@ async function criarEditor(c: string, f: any, o: Opcoes): Promise<AbaEditor> {
   // Uma gravação de cada vez: duas ao mesmo tempo pareciam uma alteração feita por outro programa.
   let avisoApagado: HTMLElement | null = null,
     docApagado: any = null;
-  (a as any).igualAoApagado = () => !!a.apagado && !!docApagado?.eq(a.view.state.doc);
+  a.igualAoApagado = () => !!a.apagado && !!docApagado?.eq(a.view.state.doc);
   let fila: Promise<any> = Promise.resolve();
   a.guardar = () => {
     const p = fila.then(guardar1, guardar1);
@@ -499,7 +508,7 @@ async function criarEditor(c: string, f: any, o: Opcoes): Promise<AbaEditor> {
     return p;
   };
   const guardar1 = async () => {
-    if ((a as any).morto) return false;
+    if (a.morto) return false;
     if (a.novo && !(await darNome(a))) return false;
     if (app.def.formatarGuardar) await formatar(a, true);
     const doc = a.view.state.doc,
@@ -525,7 +534,7 @@ async function criarEditor(c: string, f: any, o: Opcoes): Promise<AbaEditor> {
       a.apagado = false;
       avisoApagado?.remove();
       salvo = doc;
-      if ((a as any).morto) return true;
+      if (a.morto) return true;
       a.suja = !a.view.state.doc.eq(salvo);
       if (!a.suja) a.semRascunho();
       redesenhar(a);
@@ -544,11 +553,11 @@ async function criarEditor(c: string, f: any, o: Opcoes): Promise<AbaEditor> {
     const c = a.caminho,
       f0 = fila;
     const x = await api('/api/fs/ler' + qs({ c })).catch(e => (e.cod === 404 ? 'apagado' : null));
-    if (!x || (a as any).morto || c !== a.caminho || fila !== f0) return;
+    if (!x || a.morto || c !== a.caminho || fila !== f0) return;
     if (x === 'apagado') {
       if (a.apagado) return;
       await new Promise(r => setTimeout(r, 400)); // há programas que apagam e voltam a criar ao gravar
-      if ((a as any).morto || c !== a.caminho || (await api('/api/fs/datas', { L: [c] }).catch(() => [1]))[0]) return a.recarregar();
+      if (a.morto || c !== a.caminho || (await api('/api/fs/datas', { L: [c] }).catch(() => [1]))[0]) return a.recarregar();
       docApagado = a.suja ? null : a.view.state.doc;
       a.apagado = true;
       a.mtime = 0;
@@ -575,8 +584,8 @@ async function criarEditor(c: string, f: any, o: Opcoes): Promise<AbaEditor> {
       return;
     }
     if (a.suja) {
-      if ((a as any).avisado !== x.mtime) {
-        (a as any).avisado = x.mtime;
+      if (a.avisado !== x.mtime) {
+        a.avisado = x.mtime;
         aviso(`“${a.titulo}” mudou no disco e tem alterações por guardar.`, 'info', [
           ['Usar a versão do disco', () => repor(x)],
           ['Manter a minha', () => {}],
@@ -605,7 +614,7 @@ async function criarEditor(c: string, f: any, o: Opcoes): Promise<AbaEditor> {
     if (!d) return a.view.dispatch({ effects: cLing.reconfigure([]) });
     d.load()
       .then(s => {
-        if ((a as any).morto || a.caminho !== c) return;
+        if (a.morto || a.caminho !== c) return;
         a.view.dispatch({ effects: cLing.reconfigure(s) });
         emitir('cursor', a);
       })
@@ -615,7 +624,7 @@ async function criarEditor(c: string, f: any, o: Opcoes): Promise<AbaEditor> {
     const c = a.caminho;
     return lsp(c)
       .then(e => {
-        if (!(a as any).morto && a.caminho === c) a.view.dispatch({ effects: cLsp.reconfigure(e) });
+        if (!a.morto && a.caminho === c) a.view.dispatch({ effects: cLsp.reconfigure(e) });
       })
       .catch(() => {});
   };
@@ -623,7 +632,7 @@ async function criarEditor(c: string, f: any, o: Opcoes): Promise<AbaEditor> {
     a.view.dispatch({ effects: cLsp.reconfigure([]) });
     a.view.dispatch(setDiagnostics(a.view.state, []));
   };
-  (a as any).largar = () => {
+  a.largar = () => {
     if (comServidor(a.caminho, true)) larga();
   };
   /** O ficheiro mudou de nome ou de pasta: o separador, o texto e o desfazer ficam; muda o que depende do nome. */
@@ -647,7 +656,7 @@ async function criarEditor(c: string, f: any, o: Opcoes): Promise<AbaEditor> {
   ligaLing();
   if (!grande) {
     ligaLsp();
-    (a as any).religar = (k: string) => {
+    a.religar = (k: string) => {
       if (comServidor(a.caminho)?.[0] === k) ligaLsp();
     };
   }
@@ -703,8 +712,8 @@ ligarAbrir(async c => {
   const a = await abrir(c);
   return a && 'view' in a ? (a as AbaEditor).view : null;
 });
-ouvir('lspLargar', () => editores().forEach(a => (a as any).largar?.()));
-ouvir('lspCaiu', (k: string) => editores().forEach(a => (a as any).religar?.(k)));
+ouvir('lspLargar', () => editores().forEach(a => a.largar?.()));
+ouvir('lspCaiu', (k: string) => editores().forEach(a => a.religar?.(k)));
 ouvir('tema', () => {
   for (const a of editores()) a.view.dispatch({ effects: compTema.reconfigure(extTema) });
 });
@@ -733,7 +742,7 @@ export async function moveu(de: string, para: string | null) {
     for (const a of [...g.abas])
       if (a.ficheiro && (a.ficheiro === de || a.ficheiro.startsWith(de + '/'))) {
         if (para === null) {
-          if (!a.suja || (a as any).igualAoApagado?.()) await g.fechar(a, true);
+          if (!a.suja || (a as AbaEditor).igualAoApagado?.()) await g.fechar(a, true);
           continue;
         }
         const n = para + a.ficheiro.slice(de.length);
