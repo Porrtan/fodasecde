@@ -44,6 +44,8 @@ Sem indicar pasta, o FodaSeCode abre o último projeto usado. Os separadores que
 
 Ao fechar com ficheiros por guardar, o FodaSeCode pergunta o que fazer. Se a janela não responder, clique duas vezes seguidas no X.
 
+Se o programa ou o computador forem abaixo, o texto por guardar não se perde: é copiado à parte um segundo depois de parar de escrever e volta a aparecer quando abrir o projeto. Um ficheiro novo (`Ctrl+N`) só passa a existir no disco quando o guarda e lhe dá um nome.
+
 ## O ecrã
 
 | Zona | O que tem |
@@ -257,12 +259,13 @@ Enquanto estiver em pausa, a RAM no rodapé mostra um triângulo. Desliga-se nas
 - **Docker não aparece:** confirme que o serviço está ligado e carregue em atualizar.
 - **O Claude não responde:** corra `claude` no terminal e confirme a sessão.
 - **Janela em branco, em Linux:** abra pelo terminal com `WEBKIT_DISABLE_DMABUF_RENDERER=1 fodasecode`.
+- **Definições estragadas:** o FodaSeCode usa a última cópia boa (`definicoes.anterior.json`), avisa e guarda o ficheiro estragado ao lado, com a data no nome.
 - **Repor as definições:** feche o FodaSeCode e apague `dados/definicoes.json` na pasta indicada a seguir.
 - **Terminal em Windows:** usa o PowerShell 7, se o tiver, ou o que vem com o Windows.
 
 ## Onde fica tudo
 
-Em Linux está tudo em `~/.local/share/fodasecode`; em Windows, em `%LOCALAPPDATA%\FodaSeCode`. O programa fica em `versoes/`, os servidores de linguagem em `ferramentas/` e as suas definições e temas em `dados/`. Fora daí há só os atalhos e, em Linux, o comando `~/.local/bin/fodasecode`.
+Em Linux está tudo em `~/.local/share/fodasecode`; em Windows, em `%LOCALAPPDATA%\FodaSeCode`. O programa fica em `versoes/`, os servidores de linguagem em `ferramentas/` e as suas definições, temas e textos por guardar em `dados/`. Fora daí há só os atalhos e, em Linux, o comando `~/.local/bin/fodasecode`.
 
 Para desinstalar em Windows, use **Definições → Aplicações**. Em Linux, corra:
 

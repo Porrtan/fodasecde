@@ -1,0 +1,20 @@
+name: Verificar
+on:
+  push:
+    branches-ignore: [versoes] # só tem os ficheiros publicados
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .tools
+          key: ferramentas-${{ hashFiles('preparar.sh', 'go.sum') }}
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 libhunspell-1.7-0
+      - run: ./preparar.sh
+      - run: ./verificar.sh

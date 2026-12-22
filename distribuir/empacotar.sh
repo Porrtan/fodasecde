@@ -27,7 +27,7 @@ node -e '
 const f=require("fs"),p=require("path"),d=process.argv[1],u=new Set(),v=[p.join(d,"main.js")];while(v.length){const x=v.pop();if(u.has(x)||!f.existsSync(x))continue;u.add(x);for(const m of f.readFileSync(x,"utf8").matchAll(/["\x27](\.{1,2}\/[\w\/.-]+\.js)["\x27]/g))v.push(p.join(p.dirname(x),m[1]))}
 let n=0;for(const x of f.readdirSync(p.join(d,"p")))if(!u.has(p.join(d,"p",x))){f.rmSync(p.join(d,"p",x));n++}console.log("Interface: "+u.size+" ficheiros, "+n+" antigos de fora")' "$T/app/ui/dist"
 # As licenças das bibliotecas que vão dentro do programa.
-{ echo "O FodaSeCode inclui estas bibliotecas, cada uma com a sua licença."; for d in ui/node_modules/* ui/node_modules/@*/* .tools/gopath/pkg/mod/github.com/*/*; do l=$(ls "$d"/LICEN[CS]E* 2>/dev/null | head -1) || true; [ -z "$l" ] || { echo; echo "=== ${d#*/node_modules/}"; cat "$l"; }; done; } > "$T/app/LICENCAS.txt"
+{ echo "O FodaSeCode inclui estas bibliotecas, cada uma com a sua licença."; for d in ui/node_modules/* ui/node_modules/@*/* .tools/gopath/pkg/mod/github.com/*/*; do [ "$d" != ui/node_modules/playwright-core ] || continue; l=$(ls "$d"/LICEN[CS]E* 2>/dev/null | head -1) || true; [ -z "$l" ] || { echo; echo "=== ${d#*/node_modules/}"; cat "$l"; }; done; } > "$T/app/LICENCAS.txt"
 if grep -rlF "$HOME" "$T/app" | grep .; then echo "Há caminhos deste computador dentro do pacote." >&2; exit 1; fi
 
 pac() { tar -C "$1" --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf - . | gzip -n -"$3" > "$2"; }

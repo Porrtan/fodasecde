@@ -37,7 +37,7 @@ Esta cópia guarda as definições em `dados/`, à parte da versão instalada, e
 | Comando | Para quê |
 |---|---|
 | `./construir.sh` | Compila tudo. Com `ui` ou `go`, só essa parte |
-| `./verificar.sh` | Tipos, testes e compilação para Windows. Corra antes de enviar |
+| `./verificar.sh` | Tipos, testes e compilação para Windows. Corra antes de enviar. Os testes da interface precisam do Chrome ou do Chromium; sem ele, são saltados. O GitHub corre o mesmo em cada envio |
 | `./fodasecode -servir -porta 8100` | Abre no navegador em vez da janela, útil para ver a consola |
 
 Cada mudança vai no seu ramo:
@@ -56,8 +56,10 @@ Depois de a enviar, abra um *pull request* para `main`.
 | `fs.go`, `projetos.go`, `node.go`, `net.go`, `ext.go` | Ficheiros, projetos, Node, sites e Docker, extensões |
 | `proc.go`, `ram.go` | Terminais, servidores de linguagem e proteção da RAM |
 | `atualizar.go` | Atualizações |
+| `rascunhos.go` | O texto por guardar, para não se perder |
 | `*_linux.go`, `*_windows.go`, `caminhos.go` | O que muda entre sistemas |
 | `ui/src/` | A interface |
+| `*_test.go`, `testes/` | Testes do motor e da interface |
 | `distribuir/` | Instaladores e publicação |
 
 **Caminhos em Windows:** a interface vê sempre `/c:/Users/…`. A conversão faz-se em `caminhos.go`; não a repita noutros sítios.
