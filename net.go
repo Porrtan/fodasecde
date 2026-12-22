@@ -508,6 +508,19 @@ func (p *proxy) ajustar(r *http.Response) error {
 				d, _ := url.Parse(o.origem)
 				u.Scheme, u.Host = d.Scheme, d.Host
 				h.Set("Location", u.String())
+			} else if r.Request.Header.Get("Sec-Fetch-Dest") == "iframe" && (u.Scheme == "http" || u.Scheme == "https") {
+				// Um login noutro servidor não abre dentro da pré-visualização: em vez de ficar em branco, avisa-se.
+				j, _ := json.Marshal(u.String())
+				b := "<!doctype html><script>parent.postMessage({fodasecode:'saiu',url:" + string(j) + "},'*')</script>"
+				r.Body.Close()
+				r.Body, r.ContentLength, r.StatusCode, r.Status = io.NopCloser(strings.NewReader(b)), int64(len(b)), 200, "200 OK"
+				for _, n := range []string{"Location", "Content-Encoding", "Content-Security-Policy"} {
+					h.Del(n)
+				}
+				h.Set("Content-Type", "text/html; charset=utf-8")
+				h.Set("Content-Length", strconv.Itoa(len(b)))
+				h.Set("Cache-Control", "no-store")
+				return nil
 			}
 		}
 	}
@@ -547,6 +560,10 @@ XMLHttpRequest.prototype.open=function(a,u,...r){return Abre.call(this,a,troca(u
 const f0=window.fetch;window.fetch=function(r,o){if(r instanceof Request){const n=troca(r.url);return f0.call(this,n===r.url?r:new Request(n,r),o)}return f0.call(this,troca(r),o)};
 for(const n of ['WebSocket','EventSource']){const C=window[n];if(C)window[n]=class extends C{constructor(u,...r){super(troca(u),...r)}}}
 if(navigator.sendBeacon){const b=navigator.sendBeacon;navigator.sendBeacon=function(u,d){return b.call(navigator,troca(u),d)}}
+m('ola');
+// Quando a página vai para outro servidor (um login, por exemplo), o editor tem de saber: lá este script já não corre.
+if(window.navigation)navigation.addEventListener('navigate',e=>{try{const d=new URL(e.destination.url);if(/^https?:$/.test(d.protocol)&&d.origin!==location.origin&&e.downloadRequest==null)m('saiu',{url:d.href})}catch(x){}});
+addEventListener('beforeunload',()=>m('saiu',{}));
 const loc=()=>m('pagina',{url:base+location.pathname+location.search+location.hash,titulo:document.title});
 for(const n of ['pushState','replaceState']){const o=history[n];history[n]=function(){const r=o.apply(this,arguments);loc();return r}}
 addEventListener('popstate',loc);addEventListener('hashchange',loc);addEventListener('load',loc);
@@ -558,6 +575,29 @@ addEventListener('click',e=>{if(!e.isTrusted||e.defaultPrevented)return;const a=
 if(a.origin!==location.origin||a.target==='_blank'){e.preventDefault();m('abrir',{url:a.origin===location.origin?base+a.pathname+a.search+a.hash:a.href})}});
 addEventListener('message',e=>{if(e.source!==parent||!e.data)return;const c=e.data.fodasecodeCmd;if(c==='recarregar')location.reload();if(c==='atras')history.back();if(c==='frente')history.forward()});
 })();`
+
+// siteLocal confirma que o endereço é de um site desta máquina.
+func siteLocal(s string) (string, error) {
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !eLoopback(u.Hostname()) {
+		return "", errors.New("só é possível abrir endereços desta máquina")
+	}
+	// Sem aspas nem espaços: em Windows o endereço vai na linha de comandos do Edge.
+	return strings.NewReplacer(`"`, "%22", " ", "%20", "\\", "%5C").Replace(u.String()), nil
+}
+
+func apiJanelaSite(w http.ResponseWriter, r *http.Request) {
+	var q struct{ URL string }
+	if !ler(w, r, &q) {
+		return
+	}
+	u, err := siteLocal(q.URL)
+	if err != nil {
+		falhar(w, 400, err.Error())
+		return
+	}
+	terminar(w, abrirSite(u))
+}
 
 func apiProxy(w http.ResponseWriter, r *http.Request) {
 	var q struct{ URL, Movel string }

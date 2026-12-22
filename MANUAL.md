@@ -143,6 +143,10 @@ O separador mostra os contentores agrupados por projeto, com a **RAM de cada um*
 
 `Ctrl+Shift+L` lista o que está a correr em localhost, incluindo portas de contentores. Escolha um para o ver ao lado do código. Certificados HTTPS locais não dão aviso, e o site pode falar com APIs noutras portas de localhost.
 
+**Sites com login noutro servidor** (Keycloak, Google, Microsoft…): essas páginas não deixam que as abram dentro de outra. O FodaSeCode avisa e oferece "Abrir em janela própria", que também está no botão da janela, na barra. Aí o site usa o endereço verdadeiro e o login funciona. Em Windows, essa janela é do Edge.
+
+Em Linux, se o computador não confiar no certificado do servidor, a janela pergunta antes de continuar. Aceite só se conhecer esse servidor. A autorização acaba quando fecha a janela, e na próxima vez terá de entrar outra vez.
+
 `Ctrl+Shift+M` mostra o site dentro de um telemóvel, com o tamanho, o toque e a identificação do aparelho. Em **Aparelhos** escolhe os modelos; o botão ao lado roda o ecrã.
 
 > É uma simulação para aplicações web. Não executa aplicações nativas Android ou iOS (ficheiros .apk ou .ipa).

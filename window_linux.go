@@ -118,6 +118,13 @@ func goGuardarJanela(w, h, max C.int) {
 
 var comJanela bool
 
+// Com o controlador da NVIDIA, o WebKit pode mostrar uma janela em branco neste modo de desenho.
+func ajustarNvidia() {
+	if existeF("/proc/driver/nvidia/version") && os.Getenv("WEBKIT_DISABLE_DMABUF_RENDERER") == "" {
+		os.Setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
+	}
+}
+
 func correrJanela(url string) {
 	g := geometria{1360, 860, 0}
 	if b, err := os.ReadFile(ficheiroJanela()); err == nil {
@@ -126,10 +133,7 @@ func correrJanela(url string) {
 	if g.W < 600 || g.H < 400 {
 		g.W, g.H = 1360, 860
 	}
-	// Com o controlador da NVIDIA, o WebKit pode mostrar uma janela em branco neste modo de desenho.
-	if existeF("/proc/driver/nvidia/version") && os.Getenv("WEBKIT_DISABLE_DMABUF_RENDERER") == "" {
-		os.Setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
-	}
+	ajustarNvidia()
 	insp := 0
 	if comInspetor() {
 		insp = 1

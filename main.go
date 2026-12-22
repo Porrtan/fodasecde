@@ -22,6 +22,7 @@ func main() {
 	soServidor := flag.Bool("servir", false, "correr só o servidor, sem janela")
 	porta := flag.Int("porta", 0, "porta fixa (0 = automática)")
 	verVersao := flag.Bool("versao", false, "mostrar a versão")
+	site := flag.String("site", "", "abrir só este site local, numa janela própria")
 	flag.Parse()
 	if *verVersao {
 		fmt.Println(versao)
@@ -35,6 +36,15 @@ func main() {
 		return
 	}
 	acharPastas()
+	if *site != "" {
+		if u, err := siteLocal(*site); err == nil {
+			correrSite(u)
+		} else {
+			fmt.Fprintln(os.Stderr, "FodaSeCode:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	os.MkdirAll(filepath.Join(dataDir, "extensoes"), 0o755)
 
 	projeto := ""

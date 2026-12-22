@@ -108,6 +108,7 @@ func iniciarServidor(porta int, projeto string) (string, error) {
 	api("/api/projetos/info", apiProjetosInfo)
 	api("/api/projetos/backends", apiProjetosBackends)
 	api("/api/janela/nova", apiJanelaNova)
+	api("/api/janela/site", apiJanelaSite)
 	api("/api/janela", func(w http.ResponseWriter, r *http.Request) {
 		var q struct{ Titulo, Fundo, Texto, Borda string }
 		if !ler(w, r, &q) {
