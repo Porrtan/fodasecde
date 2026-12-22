@@ -1,4 +1,4 @@
-import { api, app, aviso, base, bytes, btIcone, confirma, correr, dialogo, emitir, espera, h, haQuanto, icone, menu, ouvir, pergunta, qs, tenta, vazio, type Item } from './util';
+import { aCarregar, api, app, aviso, base, bytes, btIcone, confirma, correr, dialogo, emitir, espera, h, haQuanto, icone, menu, ouvir, pergunta, qs, tenta, vazio, type Item } from './util';
 import { abrir, linguagem, basico } from './editor';
 import { grupos } from './grupos';
 import { novo } from './terminal';
@@ -22,14 +22,17 @@ const curto = (id: string) => id.replace('sha256:', '').slice(0, 12), nomeC = (c
 
 export function abrirDocker() {
   grupos.abrir('docker', () => {
-    let sec = 'contentores', vivo = true, visivel = false, ordem = app.def.dockerOrdem || 'grupo', filtro = '', rel: any;
+    let sec = 'contentores', mostrada = '', vivo = true, visivel = false, ordem = app.def.dockerOrdem || 'grupo', filtro = '', rel: any;
     const corpo = h('div.d-corpo'), nav = h('nav.d-nav'), acoes = h('div.acoes'), f = h('input.campo', { placeholder: 'Filtrar', 'aria-label': 'Filtrar', oninput: (e: any) => { filtro = e.target.value.toLowerCase(); ver(); } });
     const el = h('div.docker', h('div.barra', nav, f, acoes), corpo);
-    const navega = () => nav.replaceChildren(...SEC.map(([k, t, i]) => h('button' + (k === sec ? '.on' : ''), { onclick: () => { sec = k; navega(); ver(); } }, icone(i, 15), t)));
+    const navega = () => nav.replaceChildren(...SEC.map(([k, t, i]) => h('button' + (k === sec ? '.on' : ''), { onclick: () => { if (k !== sec) mostrada = ''; sec = k; navega(); ver(); } }, icone(i, 15), t)));
     const passa = (...x: string[]) => !filtro || x.some(y => y?.toLowerCase().includes(filtro));
     async function ver() {
       const s = sec; acoes.replaceChildren();
+      // Só mostra a espera ao mudar de secção, e só se demorar: atualizar a mesma secção não pisca.
+      const t = s === mostrada ? 0 : setTimeout(() => { if (s === sec) corpo.replaceChildren(aCarregar(s === 'sistema' ? 'A calcular o espaço em disco…' : 'A carregar…')); }, 120);
       try { await ({ contentores, imagens, volumes, redes, sistema } as any)[s](); } catch (e: any) { if (s === sec) corpo.replaceChildren(h('div.centro', vazio('container', 'Sem ligação ao Docker', e.message, h('button.bt.primario', { onclick: ver }, 'Tentar de novo')))); }
+      finally { clearTimeout(t); if (s === sec) mostrada = s; }
     }
     const age = async (f: () => Promise<any>, ok = '') => { if (await tenta(async () => { await f(); return true; }) && ok) aviso(ok); ver(); };
 
@@ -91,7 +94,7 @@ export function abrirDocker() {
         const c = cts.find(c => c.Id === u.id), g = c?.Labels?.['com.docker.compose.project'] || ''; pg.set(g, (pg.get(g) || 0) + u.mem);
         const e = corpo.querySelector(`[data-id="${u.id}"]`) as HTMLElement; if (!e) continue; const lim = u.limite < ramMaq * .98, x = uso.get(u.id)!;
         const v = e.querySelector('.val'); if (v) { v.replaceChildren(h('b', bytes(u.mem)), h('span.mudo', lim ? ` de ${bytes(u.limite)}` : ` pico ${bytes(x.pico)}`)); (e.querySelector('.mem') as HTMLElement).title = `Agora: ${bytes(u.mem)}\nPico desde que abriu esta aba: ${bytes(x.pico)}\nLimite: ${lim ? bytes(u.limite) : 'sem limite'}\nProcessos: ${u.procs}\nRede: ↓ ${bytes(u.rx)}  ↑ ${bytes(u.tx)}`; const p = lim ? u.mem / u.limite : u.mem / mx, i = e.querySelector('.trilho i') as HTMLElement; i.style.width = Math.max(1, p * 100) + '%'; i.className = lim && p > .85 ? 'alto' : ''; }
-        e.querySelector('.cpu')!.textContent = a ? `${u.cpu.toFixed(1).replace('.', ',')}% CPU` : '';
+        e.querySelector('.cpu')!.textContent = a ? `${Math.min(100, u.cpu).toFixed(1).replace('.', ',')}% CPU` : ''; (e.querySelector('.cpu') as HTMLElement).title = 'Parte de todos os processadores da máquina';
       }
       for (const k of uso.keys()) if (!vis.has(k)) uso.delete(k);
       const T = corpo.querySelector('#d-total'); if (T) { T.textContent = bytes(tot); (corpo.querySelector('#d-barra') as HTMLElement).style.width = Math.max(.5, tot / ramMaq * 100) + '%'; corpo.querySelector('#d-sub')!.textContent = `${(tot / ramMaq * 100).toFixed(1).replace('.', ',')}% dos ${bytes(ramMaq)} da máquina, em ${r.contentores.length} contentores ligados`; }

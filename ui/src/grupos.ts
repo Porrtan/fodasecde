@@ -87,7 +87,7 @@ export const grupos = {
   mudou() {
     const v = !this.todas().length; this.el.classList.toggle('sem-abas', v);
     if (v && this.inicio) { if (!this.inicio.isConnected) this.lista[0].corpo.replaceChildren(this.inicio); } else this.inicio?.remove();
-    this.aoMudar.forEach(f => f());
+    this.enfeitar(); this.aoMudar.forEach(f => f());
   },
   todas(): Aba[] { return this.lista.flatMap(g => g.abas); },
   achar(id: string) { for (const g of this.lista) { const a = g.abas.find(x => x.id === id); if (a) return { g, a }; } return null; },
@@ -109,6 +109,8 @@ export const grupos = {
     }
     this.mudou();
   },
-  enfeitar() { for (const g of this.lista) g.acoes.replaceChildren(btIcone('columns-2', 'Mover para o lado', () => g.ativa && this.paraOLado(g.ativa, g))); },
+  /** Botões que dependem do separador ativo (por exemplo, ler um Markdown). */
+  extra: null as null | ((a: Aba | null) => HTMLElement[]),
+  enfeitar() { for (const g of this.lista) g.acoes.replaceChildren(...(this.extra?.(g.ativa) || []), btIcone('columns-2', 'Mover para o lado', () => g.ativa && this.paraOLado(g.ativa, g))); },
 };
 export const gravaLarg = espera(400, (k: string, v: number) => { app.guarda(k, v); });

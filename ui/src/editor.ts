@@ -1,9 +1,10 @@
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, dropCursor, rectangularSelection, crosshairCursor, highlightSpecialChars, gutter, GutterMarker } from '@codemirror/view';
 import { EditorState, Compartment, StateEffect, StateField, RangeSet, type Extension } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap, indentWithTab, copyLineDown, copyLineUp, deleteLine, toggleComment, toggleBlockComment, selectLine } from '@codemirror/commands';
-import { foldGutter, foldKeymap, indentOnInput, indentUnit, LanguageDescription } from '@codemirror/language';
+import { foldGutter, foldKeymap, indentRange, getIndentUnit, indentOnInput, indentUnit, LanguageDescription } from '@codemirror/language';
 import { closeBrackets, closeBracketsKeymap, autocompletion, completionKeymap } from '@codemirror/autocomplete';
-import { highlightSelectionMatches, search, searchKeymap, gotoLine, openSearchPanel } from '@codemirror/search';
+import { highlightSelectionMatches, searchKeymap, gotoLine } from '@codemirror/search';
+import { abrirTroca, procura } from './procura';
 import { lintKeymap, setDiagnostics, setDiagnosticsEffect } from '@codemirror/lint';
 import { languages } from '@codemirror/language-data';
 import { api, app, aviso, base, correr, emitir, erro, h, icone, junto, ouvir, pasta, qs, urlExt, urlFicheiro, vazio, bytes, confirma } from './util';
@@ -55,9 +56,9 @@ const marcasDe = (s: EditorState) => { const l: { de: number; c: string }[] = []
 const recuo = (t: string) => { const m = t.slice(0, 20000).match(/^(\t| {2,8})(?=\S)/gm); if (!m) return '    '; if (m.filter(x => x[0] === '\t').length > m.length / 2) return '\t'; return ' '.repeat(Math.min(...m.filter(x => x[0] === ' ').map(x => x.length))); };
 export const basico = (): Extension => [
   lineNumbers(), highlightActiveLineGutter(), highlightSpecialChars(), history(), foldGutter({ markerDOM: a => h('span.dobra' + (a ? '' : '.f'), icone('chevron-down', 12)) }), drawSelection(), dropCursor(),
-  EditorState.allowMultipleSelections.of(true), indentOnInput(), chavetas(), closeBrackets(), autocompletion({ icons: false }), rectangularSelection(), crosshairCursor(), highlightActiveLine(), highlightSelectionMatches(), search({ top: true }), PT,
+  EditorState.allowMultipleSelections.of(true), indentOnInput(), chavetas(), closeBrackets(), autocompletion({ icons: false }), rectangularSelection(), crosshairCursor(), highlightActiveLine(), highlightSelectionMatches(), procura(), PT,
   keymap.of([
-    { key: 'Mod-g', run: gotoLine }, { key: 'Mod-h', run: openSearchPanel }, { key: 'Shift-Alt-ArrowDown', run: copyLineDown }, { key: 'Shift-Alt-ArrowUp', run: copyLineUp }, { key: 'Mod-Shift-k', run: deleteLine }, { key: 'Mod-/', run: toggleComment }, { key: 'Shift-Alt-a', run: toggleBlockComment }, { key: 'Mod-l', run: selectLine },
+    { key: 'Mod-g', run: gotoLine }, { key: 'Mod-h', run: abrirTroca }, { key: 'Shift-Alt-f', run: () => { const a = editorAtivo(); if (a) formatar(a); return true; } }, { key: 'Shift-Alt-ArrowDown', run: copyLineDown }, { key: 'Shift-Alt-ArrowUp', run: copyLineUp }, { key: 'Mod-Shift-k', run: deleteLine }, { key: 'Mod-/', run: toggleComment }, { key: 'Shift-Alt-a', run: toggleBlockComment }, { key: 'Mod-l', run: selectLine },
     ...closeBracketsKeymap, ...searchKeymap, ...defaultKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, ...lintKeymap, indentWithTab]),
 ];
 
@@ -114,6 +115,7 @@ async function criarEditor(c: string, f: any, o: Opcoes): Promise<AbaEditor> {
   a.foco = () => a.view.focus(); a.mostrar = () => { a.view.requestMeasure(); requestAnimationFrame(() => pedirBlame(a, false)); emitir('cursor', a); };
   a.fechar = () => { (a as any).morto = true; a.view.destroy(); emitir('pastas'); };
   a.guardar = async () => {
+    if (app.def.formatarGuardar) await formatar(a, true);
     const doc = a.view.state.doc; let t = doc.toString(); if (a.crlf) t = t.replace(/\n/g, '\r\n');
     const grava = (mt: number) => api('/api/fs/gravar', { Caminho: a.caminho, Texto: t, Mtime: mt, Latin1: a.latin1 });
     try {
@@ -146,6 +148,21 @@ async function criarEditor(c: string, f: any, o: Opcoes): Promise<AbaEditor> {
   if (!grande) { ligaLsp(); (a as any).religar = (k: string) => { if (comServidor(c)?.[0] === k) ligaLsp(); }; }
   return a;
 }
+/** Formata com o Prettier (ou o formatador da linguagem). Ao guardar, as falhas não incomodam: o ficheiro guarda-se como está. */
+export async function formatar(a: AbaEditor, calado = false) {
+  const doc = a.view.state.doc, antes = doc.toString(), un = getIndentUnit(a.view.state); let novo = '';
+  try { novo = (await api('/api/formatar', { Caminho: a.caminho, Texto: antes, Recuo: antes.match(/^\t/m) ? '\t' : ' '.repeat(recuoFiavel(antes) || un) })).texto; } catch (e: any) {
+    if (calado) return; if (e.cod !== 415) return void aviso('Não formatei: ' + e.message, 'erro');
+    // Sem formatador próprio, acerta-se só o recuo, se a linguagem o permitir.
+    const m = /\.(blade\.php|ctp|java|kt|cs|c|h|cpp|hpp|swift|xml|svg|sh|sql|lua|rb|dart)$/i.test(a.titulo) ? indentRange(a.view.state, 0, doc.length) : null;
+    if (!m) return void aviso('Não há formatador para este tipo de ficheiro.'); if (!m.empty) a.view.dispatch({ changes: m, userEvent: 'format' }); return;
+  }
+  if (a.view.state.doc !== doc) return void (calado || aviso('O texto mudou entretanto. Tente outra vez.')); novo = novo.replace(/\r\n/g, '\n'); if (novo === antes) return void (calado || aviso('Já estava formatado.'));
+  const { diff } = await import('@codemirror/merge');
+  a.view.dispatch({ changes: diff(antes, novo, { scanLimit: 500, timeout: 300 }).map(x => ({ from: x.fromA, to: x.toA, insert: novo.slice(x.fromB, x.toB) })), userEvent: 'format' });
+}
+/** Recuo do ficheiro, ou 0 quando está tão desalinhado que não dá para saber. */
+const recuoFiavel = (t: string) => { const l = [...t.slice(0, 40000).matchAll(/^( +)\S/gm)].map(m => m[1].length).filter(n => n > 1); if (l.length < 3) return 0; for (const n of [4, 2, 3]) if (l.filter(x => x % n === 0).length > l.length * .85) return n; return 0; };
 const redesenhar = (a: Aba) => grupos.lista.find(g => g.abas.includes(a))?.desenhar();
 ligarAbrir(async c => { const a = await abrir(c); return a && 'view' in a ? (a as AbaEditor).view : null; });
 ouvir('lspLargar', () => editores().forEach(a => (a as any).largar?.()));
@@ -171,7 +188,7 @@ async function abrirNovo(c: string) { try { await api('/api/fs/criar', { Caminho
 export async function abrirDif(titulo: string, id: string, antes: string, depois: string, nome: string, ficheiro?: string) {
   const { MergeView } = await import('@codemirror/merge');
   const s = await linguagem(nome)?.load().catch(() => null), el = h('div.dif'), comps: EditorView[] = [];
-  const ext = (): Extension => [lineNumbers(), drawSelection(), highlightSpecialChars(), search({ top: true }), PT, keymap.of([...searchKeymap, ...defaultKeymap]), EditorState.readOnly.of(true), compTema.of(extTema), s || []];
+  const ext = (): Extension => [lineNumbers(), drawSelection(), highlightSpecialChars(), procura(), PT, keymap.of([...searchKeymap, ...defaultKeymap]), EditorState.readOnly.of(true), compTema.of(extTema), s || []];
   const x = grupos.achar(id); if (x) await x.g.fechar(x.a, true);
   const mv = new MergeView({ a: { doc: antes, extensions: ext() }, b: { doc: depois, extensions: ext() }, parent: el, collapseUnchanged: { margin: 4, minSize: 6 }, highlightChanges: true, gutter: true });
   comps.push(mv.a, mv.b); vistasDif.add(comps);

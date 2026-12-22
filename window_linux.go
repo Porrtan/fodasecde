@@ -66,7 +66,7 @@ static void porTitulo(char* s) { g_idle_add(iTitulo, s); }
 static void porCss(char* s) { g_idle_add(iCss, s); }
 static void sair(void) { g_idle_add(iSair, 0); }
 
-static void janela(const char* url, const char* icone, int w, int h, int max) {
+static void janela(const char* url, const char* icone, int w, int h, int max, int inspetor) {
 	g_set_prgname("fodasecode"); g_set_application_name("FodaSeCode");
 	gtk_init(0, 0);
 	gtk_window_set_default_icon_from_file(icone, 0);
@@ -81,7 +81,7 @@ static void janela(const char* url, const char* icone, int w, int h, int max) {
 	view = webkit_web_view_new();
 	webkit_web_context_set_cache_model(webkit_web_view_get_context(view), 0);
 	gp s = webkit_web_view_get_settings(view);
-	webkit_settings_set_enable_developer_extras(s, 1);
+	webkit_settings_set_enable_developer_extras(s, inspetor);
 	webkit_settings_set_javascript_can_access_clipboard(s, 1);
 	webkit_settings_set_media_playback_requires_user_gesture(s, 0);
 	webkit_settings_set_enable_page_cache(s, 0);
@@ -130,8 +130,12 @@ func correrJanela(url string) {
 	if existeF("/proc/driver/nvidia/version") && os.Getenv("WEBKIT_DISABLE_DMABUF_RENDERER") == "" {
 		os.Setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
 	}
+	insp := 0
+	if comInspetor() {
+		insp = 1
+	}
 	comJanela = true
-	C.janela(C.CString(url), C.CString(filepath.Join(appDir, "assets", "fodasecode.svg")), C.int(g.W), C.int(g.H), C.int(g.Max))
+	C.janela(C.CString(url), C.CString(filepath.Join(appDir, "assets", "fodasecode.svg")), C.int(g.W), C.int(g.H), C.int(g.Max), C.int(insp))
 }
 
 var corValida = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)

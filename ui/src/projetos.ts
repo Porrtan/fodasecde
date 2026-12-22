@@ -8,7 +8,7 @@ import { escolher, pasta as escolherPasta } from './paleta';
 
 export interface Projeto { nome: string; caminho: string }
 /** Opções por pasta; valem também para pastas que não estão na lista. */
-interface Opcoes { docker?: 'nunca'; compose?: string; backends?: string[]; semBackend?: boolean }
+interface Opcoes { docker?: 'nunca' | 'sempre'; compose?: string; backends?: string[]; semBackend?: boolean }
 interface Info { existe: boolean; ramo: string; tipo: string; icone: string; aberto: boolean; auto: string; compose: string[] }
 const lista = (): Projeto[] => app.def.projetos || [], opc = (c: string): Opcoes => app.def.projOpc?.[c] || {}, curto = legivel;
 const infos = async (l: string[]): Promise<Record<string, Info>> => l.length ? api('/api/projetos/info', { Caminhos: l }) : {};
@@ -71,7 +71,7 @@ export async function editar(c: string) {
   async function detalhes() {
     const d = real(), i = (await infos([d]).catch(() => ({} as any)))[d] as Info | undefined; if (real() !== d) return; atual = d; docker = comp = back = null;
     if (!i?.existe) return extra.replaceChildren(h('p.mudo', 'Esta pasta não existe.')); const rel = (f: string) => f.startsWith(d + '/') ? f.slice(d.length + 1) : curto(f);
-    extra.replaceChildren(...[i.compose.length ? h('label.lab', 'Docker', docker = h('select.campo', [['', 'Ligar os contentores ao abrir'], ['nunca', 'Não ligar sozinho']].map(([v, t]) => h('option', { value: v, selected: v === (o.docker || '') }, t)))) : null,
+    extra.replaceChildren(...[i.compose.length ? h('label.lab', 'Docker', docker = h('select.campo', [['', 'Como nas Definições'], ['sempre', 'Ligar sempre ao abrir'], ['nunca', 'Nunca ligar nem perguntar']].map(([v, t]) => h('option', { value: v, selected: v === (o.docker || '') }, t)))) : null,
       i.compose.length > 1 || (i.compose.length && !i.auto) ? h('label.lab', 'Ficheiro do Docker', comp = h('select.campo', h('option', { value: '' }, i.auto ? `Automático (${rel(i.auto)})` : 'Nenhum'), i.compose.map(f => h('option', { value: f, selected: f === o.compose }, rel(f))))) : null,
       i.tipo === 'front' ? h('label.lab', 'Backend', back = h('select.campo', [['', 'Perguntar ao abrir'], ['nao', 'Não perguntar']].map(([v, t]) => h('option', { value: v, selected: v === (o.semBackend ? 'nao' : '') }, t)))) : null].filter(Boolean) as Node[]);
   }
@@ -81,7 +81,7 @@ export async function editar(c: string) {
   await tenta(async () => {
     if (!(await infos([d]))[d].existe) throw new Error(`A pasta “${curto(d)}” não existe.`); if (d !== c && lista().some(p => p.caminho === d)) throw new Error('Essa pasta já está na lista.');
     const mesmo = atual === d;
-    await muda((l, op) => { const x: Opcoes = { ...op[c] }; if (mesmo) { if (docker) { delete x.docker; if (docker.value) x.docker = 'nunca'; } if (comp) { delete x.compose; if (comp.value) x.compose = comp.value; } if (back) x.semBackend = back.value === 'nao'; } if (d !== c) delete op[c]; op[d] = x; return [...l.filter(p => p.caminho !== c && p.caminho !== d), { nome: n, caminho: d }]; });
+    await muda((l, op) => { const x: Opcoes = { ...op[c] }; if (mesmo) { if (docker) { delete x.docker; if (docker.value) x.docker = docker.value; } if (comp) { delete x.compose; if (comp.value) x.compose = comp.value; } if (back) x.semBackend = back.value === 'nao'; } if (d !== c) delete op[c]; op[d] = x; return [...l.filter(p => p.caminho !== c && p.caminho !== d), { nome: n, caminho: d }]; });
     aviso(`“${n}” ${ja ? 'atualizado' : 'guardado nos projetos'}.`);
   });
 }
@@ -92,8 +92,12 @@ const nomeCt = (c: Ct) => c.Names[0].slice(1), L = 'com.docker.compose.', dentro
 const aSubir = new Set<string>();
 /** Liga os contentores do projeto. Nunca substitui os de outro projeto nem lhe tira portas sem perguntar. */
 export async function levantar(c: string, pedido = false) { if (aSubir.has(c)) return; aSubir.add(c); try { await sobe(c, pedido); } catch (e: any) { aviso(`Docker de “${app.nome(c)}”: ${e.message}`, 'erro', [['Tentar de novo', () => levantar(c, true)]]); } finally { aSubir.delete(c); } }
+/** O que fazer ao abrir: a escolha do projeto manda sobre a das Definições. */
+const modoDocker = (o: Opcoes) => o.docker || ({ true: 'sempre', false: 'nunca' } as any)[String(app.def.dockerAuto)] || 'perguntar';
+let perguntaDk: HTMLElement | null = null;
 async function sobe(c: string, pedido: boolean) {
-  const o = opc(c), nome = app.nome(c); if (!pedido && (o.docker === 'nunca' || app.def.dockerAuto === false)) return;
+  perguntaDk?.remove(); perguntaDk = null;
+  const o = opc(c), nome = app.nome(c); if (!pedido && modoDocker(o) === 'nunca') return;
   const i = (await infos([c]))[c]; if (!i?.compose.length) return; const f = o.compose && i.compose.includes(o.compose) ? o.compose : i.auto;
   if (!f) { if (pedido || i.compose.some(x => !/(^|[/.-])(ci|prod|production|staging|integration)([/.-]|$)/i.test(x.slice(pasta(c).length)))) aviso(`“${nome}” tem ficheiros Docker, mas nenhum com o nome habitual.`, 'info', [['Escolher', () => editar(c)], ['Não usar', () => porOpc(c, { docker: 'nunca' })]]); return; }
   let todos: Ct[]; try { todos = await eng('containers/json?all=1'); } catch { throw new Error('o Docker não está a responder.'); }
@@ -111,6 +115,10 @@ async function sobe(c: string, pedido: boolean) {
   const ligar = parados.filter(x => pedido || !(sv[x.Labels[L + 'service']].restart || 'no').startsWith('no') || !/^Exited \(0\)/.test((x as any).Status) || !lig(meus)); if (!ligar.length && !faltam.length) return;
   const nServ = [...ligar.map(x => x.Labels[L + 'service']), ...faltam], portas = new Set(nServ.flatMap(n => (sv[n].ports || []).map((p: any) => +p.published)).filter(Boolean));
   const ocupa = todos.filter(x => x.State === 'running' && !meus.includes(x) && x.Ports.some(p => p.PublicPort && portas.has(p.PublicPort)));
+  if (!pedido && modoDocker(o) === 'perguntar') {
+    if (app.projeto !== c) return;
+    perguntaDk = aviso(`“${nome}” usa Docker (${nServ.slice(0, 4).join(', ')}${nServ.length > 4 ? '…' : ''}). Ligar agora?`, 'info', [['Ligar', () => levantar(c, true)], ['Ligar sempre', () => { porOpc(c, { docker: 'sempre' }); levantar(c, true); }], ['Nunca perguntar', () => porOpc(c, { docker: 'nunca' })]]); return;
+  }
   const r0 = pedido ? null : await poucaRam();
   if (r0) { aviso(`Pouca RAM no computador (${gb(r0.livre)} disponíveis). Não liguei o Docker de “${nome}”.`, 'info', [['Ligar mesmo assim', () => levantar(c, true)], ['Está bem', () => {}]]); return; }
   const choque = faltam.length ? todos.filter(x => x.Labels?.[L + 'project'] === g && !meu(x) && faltam.includes(x.Labels[L + 'service'])) : [];

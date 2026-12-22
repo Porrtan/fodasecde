@@ -145,8 +145,12 @@ export function dialogo<T>(titulo: string, corpo: Filho, botoes: [string, () => 
         botoes.map(([t, f, c]) => h('button.bt' + (c ? '.' + c : ''), { type: 'button', onclick: () => { const v = f(); if (v !== undefined) fim(v); } }, t))));
     const fim = (v: T | null) => { d.remove(); res(v); };
     d.addEventListener('cancel', () => fim(null));
+    // Clicar fora fecha, exceto se já houver texto escrito que se perdia.
+    const fora = (e: MouseEvent) => { const r = d.getBoundingClientRect(); return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
+    const escrito = () => [...d.querySelectorAll('input.campo:not([type=number]),textarea')].some((x: any) => x.value !== x.dataset.ini); let baixo = false;
+    d.addEventListener('pointerdown', e => { baixo = fora(e); }); d.addEventListener('click', e => { if (baixo && fora(e) && !escrito()) fim(null); });
     d.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return fim(null); } if (e.key === 'Enter' && (e.target as Element).tagName === 'INPUT') { e.preventDefault(); (d.querySelector('.fim .primario, .fim .perigo') as any)?.click(); } });
-    document.body.append(d); d.showModal();
+    document.body.append(d); d.showModal(); d.querySelectorAll('input.campo,textarea').forEach((x: any) => { x.dataset.ini = x.value; });
     (d.querySelector('input,textarea,select,.fim .primario,.fim .perigo') as HTMLElement)?.focus();
   });
 }
@@ -165,4 +169,5 @@ export function icone(n: string, t = 16): HTMLElement {
   return s;
 }
 export const btIcone = (i: string, dica: string, f: (e: MouseEvent) => void, t = 16) => h('button.bi', { title: dica, 'aria-label': dica, onclick: f }, icone(i, t));
+export const aCarregar = (t: string) => h('div.carrega', { role: 'status' }, h('i'), h('span', t));
 export const vazio = (i: string, t: string, sub?: string, ...acoes: any[]) => h('div.vazio', icone(i, 26), h('b', t), sub ? h('p', sub) : null, acoes);

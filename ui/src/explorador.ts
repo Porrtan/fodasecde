@@ -2,6 +2,8 @@ import { api, app, aviso, base, btIcone, confirma, emitir, erro, h, icone, junto
 import { iconeFicheiro } from './tema';
 import { abrir, editorAtivo, moveu } from './editor';
 import { copiar, grupos } from './grupos';
+import { pontua } from './paleta';
+import { eMarkdown, verMarkdown } from './markdown';
 import { novo } from './terminal';
 import { estadoGit } from './git';
 
@@ -9,12 +11,31 @@ interface No { nome: string; pasta: boolean }
 const filhos = new Map<string, No[]>(); let abertas = new Set<string>(), sel = '';
 const arv = h('div.arvore', { tabindex: 0, role: 'tree', 'aria-label': 'Ficheiros' });
 export const cab = h('div.fw-linha');
-export const el = h('div.lado-c', h('header', h('h2.proj'), h('div.acoes', btIcone('file-plus', 'Novo ficheiro', () => criar(pastaSel(), false)), btIcone('folder-plus', 'Nova pasta', () => criar(pastaSel(), true)), btIcone('refresh-cw', 'Atualizar', () => recarregar()), btIcone('minus', 'Recolher tudo', () => { abertas.clear(); desenhar(); }))), cab, arv);
+const achados = h('div.arvore.achados', { role: 'listbox', 'aria-label': 'Ficheiros encontrados', hidden: true }), limpar = btIcone('x', 'Limpar', () => semFiltro(), 13), filtro: HTMLInputElement = h('input', { placeholder: 'Procurar ficheiro', 'aria-label': 'Procurar ficheiro pelo nome', spellcheck: 'false', oninput: () => filtrar(), onkeydown: (e: KeyboardEvent) => {
+  if (e.key === 'Escape') { semFiltro(); arv.focus(); } else if (e.key === 'Enter' && ops[qual]) { abrir(junto(app.projeto, ops[qual])); semFiltro(); } else if (e.key === 'ArrowDown' && ops.length) { qual = Math.min(qual + 1, ops.length - 1); pintaAchados(); } else if (e.key === 'ArrowUp' && ops.length) { qual = Math.max(0, qual - 1); pintaAchados(); } else return; e.preventDefault(); e.stopPropagation(); } });
+limpar.hidden = true;
+export const el = h('div.lado-c', h('header', h('h2.proj'), h('div.acoes', btIcone('file-plus', 'Novo ficheiro', () => criar(pastaSel(), false)), btIcone('folder-plus', 'Nova pasta', () => criar(pastaSel(), true)), btIcone('refresh-cw', 'Atualizar', () => recarregar()), btIcone('minus', 'Recolher tudo', () => { abertas.clear(); desenhar(); }))), cab, h('div.p-cx.ex-f', h('label.filtra', icone('search', 14), filtro, limpar)), achados, arv);
+// ---------- procurar pelo nome ----------
+let indice: Promise<string[]> | null = null, vez = 0, ops: string[] = [], qual = 0;
+const pintaAchados = () => { achados.replaceChildren(...(ops.length ? ops.map((f, i) => h('div.no' + (i === qual ? '.sel' : ''), { role: 'option', 'aria-selected': String(i === qual), title: f, style: { '--p': '0' }, onclick: () => { qual = i; pintaAchados(); abrir(junto(app.projeto, f), { previa: true, focar: false }); }, ondblclick: () => abrir(junto(app.projeto, f)) }, iconeFicheiro(base(f), false) || icone('file', 15), h('span.nm', base(f)), h('span.dir', f.slice(0, -base(f).length - 1)))) : [h('p.mudo.pad', 'Nenhum ficheiro com esse nome')])); achados.querySelector('.sel')?.scrollIntoView({ block: 'nearest' }); };
+async function filtrar() {
+  const q = filtro.value.trim(), n = ++vez; limpar.hidden = !q; achados.hidden = !q; arv.hidden = !!q; if (!q || !app.projeto) { indice = null; if (!q) revelar(); return; }
+  indice ||= api('/api/fs/indice' + qs({ c: app.projeto })).catch(() => []); const l = await indice; if (n !== vez) return;
+  ops = l.map(f => [pontua(q, f), f] as const).filter(x => x[0] >= 0).sort((a, b) => b[0] - a[0]).slice(0, 100).map(x => x[1]); qual = 0; pintaAchados();
+}
+const semFiltro = () => { filtro.value = ''; filtrar(); };
+/** Abre as pastas até ao ficheiro ativo e mostra-o na lista. */
+export async function revelar() {
+  const c = editorAtivo()?.caminho || grupos.atual?.ativa?.ficheiro; if (!c || app.def.seguir === false || filtro.value || !c.startsWith(app.projeto + '/')) return;
+  const falta: string[] = []; for (let d = pasta(c); d.length > app.projeto.length; d = pasta(d)) if (!abertas.has(d)) falta.unshift(d);
+  if (falta.length) { falta.forEach(d => abertas.add(d)); await Promise.all(falta.map(carregar)); desenhar(); app.guarda('abertas:' + app.projeto, [...abertas].slice(0, 200)); emitir('pastas'); }
+  if ((editorAtivo()?.caminho || grupos.atual?.ativa?.ficheiro) !== c) return; marcar(c, true);
+}
 
 async function carregar(d: string) { try { filhos.set(d, (await api('/api/fs/listar' + qs({ c: d })))); } catch { filhos.delete(d); abertas.delete(d); } }
 export async function recarregar() { await Promise.all([app.projeto, ...abertas].map(carregar)); desenhar(); }
 export async function iniciar() {
-  filhos.clear(); abertas = new Set(app.def['abertas:' + app.projeto] || []); sel = ''; el.querySelector('.proj')!.textContent = app.projeto ? base(app.projeto) : 'Sem pasta';
+  filtro.value = ''; limpar.hidden = achados.hidden = true; arv.hidden = false; indice = null; ultimo = ''; filhos.clear(); abertas = new Set(app.def['abertas:' + app.projeto] || []); sel = ''; el.querySelector('.proj')!.textContent = app.projeto ? base(app.projeto) : 'Sem pasta';
   if (app.projeto) await recarregar(); else arv.replaceChildren(); emitir('pastas');
 }
 export const pastasVisiveis = () => [app.projeto, ...abertas];
@@ -40,7 +61,7 @@ async function alternar(p: string) {
   desenhar(); app.guarda('abertas:' + app.projeto, [...abertas].slice(0, 200)); emitir('pastas');
 }
 const noDe = (e: Event) => (e.target as Element).closest('.no') as HTMLElement | null;
-function marcar(p: string) { sel = p; arv.querySelector('.no.sel')?.classList.remove('sel'); const e = arv.querySelector(`[data-p="${CSS.escape(p)}"]`); e?.classList.add('sel'); e?.scrollIntoView({ block: 'nearest' }); }
+function marcar(p: string, centrar = false) { sel = p; arv.querySelector('.no.sel')?.classList.remove('sel'); const e = arv.querySelector(`[data-p="${CSS.escape(p)}"]`); e?.classList.add('sel'); if (!e) return; const r = e.getBoundingClientRect(), a = arv.getBoundingClientRect(); if (r.top < a.top || r.bottom > a.bottom) e.scrollIntoView({ block: centrar ? 'center' : 'nearest' }); }
 arv.addEventListener('click', (e: MouseEvent) => { const n = noDe(e); if (!n) return; const p = n.dataset.p!; marcar(p); if (ehPasta(p)) alternar(p); else abrir(p, { previa: true, focar: false, aoLado: e.ctrlKey }); });
 arv.addEventListener('dblclick', (e: MouseEvent) => { const n = noDe(e); if (n && !ehPasta(n.dataset.p!)) abrir(n.dataset.p!); });
 arv.addEventListener('keydown', (e: KeyboardEvent) => {
@@ -54,7 +75,7 @@ arv.addEventListener('keydown', (e: KeyboardEvent) => {
 arv.addEventListener('contextmenu', (e: MouseEvent) => {
   const p = noDe(e)?.dataset.p; if (p) marcar(p); const d = !p ? app.projeto : ehPasta(p) ? p : pasta(p);
   menu(e, [
-    ...(p && !ehPasta(p) ? [{ t: 'Abrir ao lado', i: 'columns-2', f: () => abrir(p, { aoLado: true }) }, ...(/\.py$/.test(p) ? [{ t: 'Executar com Python', i: 'play', f: () => { novo({ cmd: `${emWindows() ? 'python' : 'python3'} ${aspas(p)}`, titulo: base(p) }); } }] : []), '-' as Item] : []),
+    ...(p && !ehPasta(p) ? [{ t: 'Abrir ao lado', i: 'columns-2', f: () => abrir(p, { aoLado: true }) }, ...(eMarkdown(p) ? [{ t: 'Ler formatado', i: 'book-open', f: () => { verMarkdown(p, false); } }] : []), ...(/\.py$/.test(p) ? [{ t: 'Executar com Python', i: 'play', f: () => { novo({ cmd: `${emWindows() ? 'python' : 'python3'} ${aspas(p)}`, titulo: base(p) }); } }] : []), '-' as Item] : []),
     { t: 'Novo ficheiro', i: 'file-plus', f: () => criar(d, false) }, { t: 'Nova pasta', i: 'folder-plus', f: () => criar(d, true) }, { t: 'Abrir terminal aqui', i: 'terminal', f: () => { novo({ cwd: d }); } }, '-',
     ...(p ? [{ t: 'Copiar caminho', i: 'copy', f: () => { copiar(p); } }, { t: 'Copiar caminho relativo', f: () => { copiar(app.rel(p)); } }, '-', { t: 'Mudar o nome', i: 'pencil', k: 'F2', f: () => renomear(p) }, { t: 'Mover para o lixo', i: 'trash-2', k: 'Del', perigo: true, f: () => apagar(p) }] as Item[] : [{ t: 'Atualizar', i: 'refresh-cw', f: () => { recarregar(); } }] as Item[]),
   ]);
@@ -80,4 +101,4 @@ async function apagar(p: string) {
 }
 ouvir('disco', (l: string[]) => { const ds = new Set(l.map(pasta).filter(d => d === app.projeto || abertas.has(d))); if (ds.size) Promise.all([...ds].map(carregar)).then(desenhar); });
 ouvir('estadoGit', desenhar); ouvir('icones', desenhar);
-grupos.aoMudar.push(() => { const a = editorAtivo(); if (a && a.caminho !== sel && linhas.some(l => l.p === a.caminho)) marcar(a.caminho); });
+let ultimo = ''; grupos.aoMudar.push(() => { const c = grupos.atual?.ativa?.ficheiro || ''; if (c && c !== ultimo) { ultimo = c; revelar(); } else if (!c) ultimo = ''; });

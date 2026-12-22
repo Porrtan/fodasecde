@@ -169,6 +169,7 @@ func iniciarServidor(porta int, projeto string) (string, error) {
 	api("/api/docker/uso", apiDockerUso)
 	api("/api/portas", apiPortas)
 	api("/api/proxy", apiProxy)
+	api("/api/formatar", apiFormatar)
 	api("/api/ext", apiExt)
 	api("/api/ext/importar", apiExtImportar)
 	api("/api/ext/procurar", apiExtProcurar)
@@ -220,19 +221,23 @@ func iniciarServidor(porta int, projeto string) (string, error) {
 		http.ServeFile(w, r, filepath.Join(appDir, "ui", "dist", "app.html"))
 	})
 
-	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", porta))
+	l, err := escutar(porta)
 	if err != nil {
 		return "", err
 	}
-	portaServidor = l.Addr().(*net.TCPAddr).Port
-	go http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	portaServidor = l[0].Addr().(*net.TCPAddr).Port
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !hostLocal(r.Host) { // evita DNS rebinding
 			http.Error(w, "host recusado", 403)
 			return
 		}
 		m.ServeHTTP(w, r)
-	}))
-	return fmt.Sprintf("http://127.0.0.1:%d/?t=%s", portaServidor, token), nil
+	})
+	for _, x := range l {
+		go http.Serve(x, h)
+	}
+	// "localhost" e não 127.0.0.1: assim os sites da pré-visualização contam como sendo do mesmo sítio e guardam cookies.
+	return fmt.Sprintf("http://localhost:%d/?t=%s", portaServidor, token), nil
 }
 
 func servirDentro(w http.ResponseWriter, r *http.Request, raiz, rel string) {
@@ -320,4 +325,12 @@ func apiProjeto(w http.ResponseWriter, r *http.Request) {
 		}
 		d["recentes"] = rec
 	}))
+}
+
+// O inspetor do navegador só aparece no menu do botão direito na pasta de desenvolvimento ou se for ligado nas Definições.
+func comInspetor() bool {
+	defMu.Lock()
+	defer defMu.Unlock()
+	v, tem := lerDef()["inspetor"].(bool)
+	return v || (!tem && versao == "dev")
 }

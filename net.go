@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"html"
 	"io"
 	"net"
@@ -19,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -141,7 +143,6 @@ func apiDockerUso(w http.ResponseWriter, r *http.Request) {
 				Cpu_stats struct {
 					Cpu_usage        struct{ Total_usage uint64 }
 					System_cpu_usage uint64
-					Online_cpus      uint64
 				}
 				Pids_stats struct{ Current int }
 				Networks   map[string]struct{ Rx_bytes, Tx_bytes uint64 }
@@ -168,7 +169,7 @@ func apiDockerUso(w http.ResponseWriter, r *http.Request) {
 			cpuAntes[id] = ag
 			cpuMu.Unlock()
 			if tem && ag.sistema > an.sistema && ag.total >= an.total {
-				u.CPU = float64(ag.total-an.total) / float64(ag.sistema-an.sistema) * float64(s.Cpu_stats.Online_cpus) * 100
+				u.CPU = float64(ag.total-an.total) / float64(ag.sistema-an.sistema) * 100 // de todos os processadores: nunca passa dos 100%
 			}
 			res[i] = u
 		}()
@@ -363,12 +364,18 @@ func obterProxy(alvo *url.URL, movel string) (*proxy, error) {
 	if p := proxies[ch]; p != nil {
 		return p, nil
 	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	// A mesma porta de cada vez, para o site não perder a sessão nem o que guardou no navegador.
+	x := fnv.New32a()
+	x.Write([]byte(ch))
+	l, err := escutar(20000 + int(x.Sum32()%12000))
+	if err != nil {
+		l, err = escutar(0)
+	}
 	if err != nil {
 		return nil, err
 	}
-	p := &proxy{porta: l.Addr().(*net.TCPAddr).Port, alvo: base, movel: movel}
-	p.origem = fmt.Sprintf("http://127.0.0.1:%d", p.porta)
+	p := &proxy{porta: l[0].Addr().(*net.TCPAddr).Port, alvo: base, movel: movel}
+	p.origem = fmt.Sprintf("http://localhost:%d", p.porta)
 	proxies[ch] = p
 	rp := &httputil.ReverseProxy{
 		Transport:     &http.Transport{TLSClientConfig: semVerif, MaxIdleConnsPerHost: 8, IdleConnTimeout: 20 * time.Second},
@@ -378,10 +385,13 @@ func obterProxy(alvo *url.URL, movel string) (*proxy, error) {
 			r.Out.Host = base.Host
 			r.Out.Header.Del("Accept-Encoding")
 			for _, h := range []string{"Origin", "Referer"} {
-				if v := r.In.Header.Get(h); strings.HasPrefix(v, p.origem) {
-					r.Out.Header.Set(h, base.String()+strings.TrimPrefix(v, p.origem))
+				if v := r.In.Header.Get(h); v != "" {
+					if o := proxyDe(v); o != nil {
+						r.Out.Header.Set(h, o.alvo.String()+strings.TrimPrefix(v, o.origem))
+					}
 				}
 			}
+			r.Out = r.Out.WithContext(context.WithValue(r.Out.Context(), chOrigem{}, r.In.Header.Get("Origin")))
 			if ua := uas[movel]; ua != "" {
 				r.Out.Header.Set("User-Agent", ua)
 			}
@@ -393,7 +403,7 @@ func obterProxy(alvo *url.URL, movel string) (*proxy, error) {
 			fmt.Fprintf(w, `<meta charset=utf-8><body style="font:15px system-ui;color:#888;display:grid;place-items:center;height:90vh;margin:0"><div><b>%s não responde</b><p>Confirme que o servidor está ligado e recarregue.</p></div>`, html.EscapeString(base.String()))
 		},
 	}
-	go http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !hostLocal(r.Host) || (r.Header.Get("Sec-Fetch-Site") == "cross-site" && r.Header.Get("Sec-Fetch-Dest") == "iframe") {
 			http.Error(w, "recusado", 403)
 			return
@@ -403,13 +413,69 @@ func obterProxy(alvo *url.URL, movel string) (*proxy, error) {
 			io.WriteString(w, strings.ReplaceAll(strings.ReplaceAll(scriptPagina, "__UA__", strconv.Quote(uas[movel])), "__BASE__", strconv.Quote(base.String())))
 			return
 		}
+		if r.URL.Path == "/__fodasecode/porta" { // a página quer falar com outro serviço desta máquina
+			u, err := url.Parse(r.URL.Query().Get("o"))
+			if s := r.Header.Get("Sec-Fetch-Site"); err != nil || (s != "" && s != "same-origin") {
+				http.Error(w, "recusado", 403)
+				return
+			}
+			o, err := obterProxy(u, movel)
+			if err != nil {
+				http.Error(w, err.Error(), 404)
+				return
+			}
+			io.WriteString(w, o.origem)
+			return
+		}
 		rp.ServeHTTP(w, r)
-	}))
+	})
+	for _, x := range l {
+		go http.Serve(x, h)
+	}
 	return p, nil
+}
+
+type chOrigem struct{}
+
+// proxyDe diz a que site corresponde um endereço servido por um dos nossos proxies.
+func proxyDe(v string) *proxy {
+	proxMu.Lock()
+	defer proxMu.Unlock()
+	for _, p := range proxies {
+		if v == p.origem || strings.HasPrefix(v, p.origem+"/") {
+			return p
+		}
+	}
+	return nil
+}
+
+// escutar abre a porta em IPv4 e, se houver, também em IPv6: "localhost" pode ir dar a qualquer um dos dois.
+func escutar(porta int) ([]net.Listener, error) {
+	a, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", porta))
+	if err != nil {
+		return nil, err
+	}
+	l := []net.Listener{a}
+	if b, err := net.Listen("tcp6", fmt.Sprintf("[::1]:%d", a.Addr().(*net.TCPAddr).Port)); err == nil {
+		l = append(l, b)
+	} else if errors.Is(err, syscall.EADDRINUSE) {
+		a.Close()
+		if porta != 0 {
+			return nil, err
+		}
+		return escutar(0)
+	}
+	return l, nil
 }
 
 func (p *proxy) ajustar(r *http.Response) error {
 	h := r.Header
+	// O navegador continua a aplicar o CORS; só o nome da origem é que muda dos dois lados.
+	if o, _ := r.Request.Context().Value(chOrigem{}).(string); o != "" {
+		if d := proxyDe(o); d != nil && h.Get("Access-Control-Allow-Origin") == d.alvo.String() {
+			h.Set("Access-Control-Allow-Origin", o)
+		}
+	}
 	h.Del("X-Frame-Options")
 	h.Del("Strict-Transport-Security")
 	h.Del("Cross-Origin-Opener-Policy")
@@ -471,6 +537,16 @@ if(ua){try{Object.defineProperty(navigator,'userAgent',{get:()=>ua});Object.defi
 Object.defineProperty(navigator,'platform',{get:()=>/iPhone/.test(ua)?'iPhone':'Linux armv8l'})}catch(e){}
 addEventListener('DOMContentLoaded',()=>{const s=document.createElement('style');s.textContent='::-webkit-scrollbar{width:0;height:0}';document.head&&document.head.append(s)})}
 const m=(t,d)=>parent.postMessage({fodasecode:t,...d},'*');
+// Pedidos a outros serviços desta máquina (uma API noutra porta, por exemplo) vão pelo proxy deles.
+const vistas={},Abre=XMLHttpRequest.prototype.open,Envia=XMLHttpRequest.prototype.send;
+const troca=u=>{try{const x=new URL(u,document.baseURI),w=/^wss?:$/.test(x.protocol);
+if(!w&&!/^https?:$/.test(x.protocol)||x.host===location.host||!/^(localhost|127(\.\d+){3}|\[::1\]|[^.]+|.+\.(localhost|local|test))$/.test(x.hostname))return u;
+const o=x.protocol.replace('ws','http')+'//'+x.host;if(!(o in vistas)){const r=new XMLHttpRequest;Abre.call(r,'GET','/__fodasecode/porta?o='+encodeURIComponent(o),false);Envia.call(r);vistas[o]=r.status===200?r.responseText:''}
+return vistas[o]?(w?vistas[o].replace('http','ws'):vistas[o])+x.pathname+x.search+x.hash:u}catch(e){return u}};
+XMLHttpRequest.prototype.open=function(a,u,...r){return Abre.call(this,a,troca(u),...r)};
+const f0=window.fetch;window.fetch=function(r,o){if(r instanceof Request){const n=troca(r.url);return f0.call(this,n===r.url?r:new Request(n,r),o)}return f0.call(this,troca(r),o)};
+for(const n of ['WebSocket','EventSource']){const C=window[n];if(C)window[n]=class extends C{constructor(u,...r){super(troca(u),...r)}}}
+if(navigator.sendBeacon){const b=navigator.sendBeacon;navigator.sendBeacon=function(u,d){return b.call(navigator,troca(u),d)}}
 const loc=()=>m('pagina',{url:base+location.pathname+location.search+location.hash,titulo:document.title});
 for(const n of ['pushState','replaceState']){const o=history[n];history[n]=function(){const r=o.apply(this,arguments);loc();return r}}
 addEventListener('popstate',loc);addEventListener('hashchange',loc);addEventListener('load',loc);

@@ -74,7 +74,7 @@ func correrJanela(url string) {
 		semWebView()
 		return
 	}
-	janela = webview2.NewWithOptions(webview2.WebViewOptions{Debug: true, AutoFocus: true, DataPath: filepath.Join(dataDir, "webview"),
+	janela = webview2.NewWithOptions(webview2.WebViewOptions{Debug: comInspetor(), AutoFocus: true, DataPath: filepath.Join(dataDir, "webview"),
 		WindowOptions: webview2.WindowOptions{Title: "FodaSeCode", Width: uint(g.W), Height: uint(g.H), IconId: 2, Center: true}})
 	if janela == nil {
 		semWebView()

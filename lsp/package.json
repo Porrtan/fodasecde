@@ -10,8 +10,10 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@prettier/plugin-php": "^0.26.0",
     "@vue/typescript-plugin": "^3.4.4",
     "intelephense": "^1.18.5",
+    "prettier": "^3.10.3",
     "pyright": "^1.1.414",
     "typescript": "^5.9.3",
     "typescript-language-server": "^6.1.0"

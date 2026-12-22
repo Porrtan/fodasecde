@@ -1,5 +1,4 @@
-import { marked } from 'marked';
-import DOMPurify from 'dompurify';
+import { paraHtml } from './markdown';
 import { api, app, aviso, base, btIcone, emitir, erro, h, haQuanto, icone, junto, menu, menuDe, ouvir, qs, vazio, ws, type Item, deSistema } from './util';
 import { abrir, editorAtivo } from './editor';
 import { copiar, grupos } from './grupos';
@@ -51,7 +50,7 @@ async function enviar() {
 }
 function parar() { ctl({ subtype: 'interrupt' }); }
 const fundo = (f = false) => { if (f || cx.scrollHeight - cx.scrollTop - cx.clientHeight < 120) requestAnimationFrame(() => { cx.scrollTop = cx.scrollHeight; }); };
-const md = (t: string) => { const e = h('div.md'); e.innerHTML = DOMPurify.sanitize(marked.parse(t, { async: false, gfm: true }) as string, { FORBID_TAGS: ['style', 'form', 'input', 'iframe'], FORBID_ATTR: ['style'] }); e.querySelectorAll('pre').forEach((p: HTMLElement) => p.append(btIcone('copy', 'Copiar', () => { copiar(p.querySelector('code')?.textContent || ''); aviso('Copiado.'); }, 13))); return e; };
+const md = paraHtml;
 cx.addEventListener('click', (e: MouseEvent) => { const a = (e.target as Element).closest('a'), k = (e.target as Element).closest('code'); if (!a && k && e.ctrlKey && !k.closest('pre')) return void abrirCaminho(k.textContent!.trim()).then(ok => { if (!ok) aviso('Ficheiro não encontrado.'); }); if (!a) return; e.preventDefault(); const u = a.getAttribute('href') || ''; if (/^https?:/.test(u)) abrirLigacao(u); else { const [, f, l] = u.match(/^(.*?)(?::(\d+)|#L(\d+).*)?$/) || []; if (f) abrir(caminho(decodeURIComponent(f)), { linha: +l || undefined }); } });
 const caminho = (p: string) => p.startsWith('/') ? p : junto(app.projeto, p);
 

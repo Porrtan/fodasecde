@@ -54,6 +54,10 @@ Ao fechar com ficheiros por guardar, o FodaSeCode pergunta o que fazer. Se a jan
 
 Um clique num ficheiro abre-o provisoriamente (nome em itálico). Um duplo clique no separador fixa-o.
 
+**Ficheiros:** o campo no topo da lista procura pelo nome. A lista abre as pastas sozinha e mostra o ficheiro que está a editar; desliga-se em "Seguir o ficheiro aberto", nas Definições.
+
+**Ordem dos menus:** arraste os ícones da barra à esquerda. Com o botão direito também os move, ou repõe a ordem original. O ícone com fundo colorido é o painel aberto ao lado; um ponto pequeno indica o que está aberto noutro sítio (Docker, sites, terminal, Claude).
+
 ## Projetos
 
 O primeiro ícone da barra à esquerda abre a lista. Cada projeto mostra o nome que lhe deu e o **ramo** em que está.
@@ -62,7 +66,7 @@ O primeiro ícone da barra à esquerda abre a lista. Cada projeto mostra o nome 
 - **Guardar o atual:** o botão "Guardar" aparece no topo quando o projeto aberto ainda não está na lista. O `+` guarda outra pasta.
 - **Editar:** o lápis muda o nome, a pasta, o Docker e a pergunta do backend. "Retirar da lista", no menu `…`, não apaga nada do disco.
 
-**Docker ao abrir:** se o projeto tiver um ficheiro compose, na pasta ou em `docker/`, os contentores são ligados. Se ainda não existirem, são criados, e vê o progresso no terminal. O FodaSeCode pergunta antes de:
+**Docker ao abrir:** se o projeto tiver um ficheiro compose, na pasta ou em `docker/`, o FodaSeCode pergunta se os quer ligar. "Ligar sempre" e "Nunca perguntar" ficam guardados para esse projeto. Se os contentores ainda não existirem, são criados, e vê o progresso no terminal. Pergunta também antes de:
 
 - parar um contentor de outro projeto que esteja a usar a mesma porta;
 - criar contentores cujo nome substituiria os de outro projeto.
@@ -71,7 +75,7 @@ Mudar de projeto ou fechar a janela não desliga os contentores. Para isso, use 
 
 **Backend:** ao abrir um frontend (Angular, Vue, React…), pode escolher um ou mais backends e abri-los noutra janela, ou só ligar o Docker deles. A escolha fica marcada para a próxima vez. Se o backend já estiver aberto, não há pergunta.
 
-Para desligar o Docker automático ou a pergunta em todos os projetos, use as Definições (`Ctrl+,`).
+Para mudar o que acontece em todos os projetos, use as Definições (`Ctrl+,`).
 
 ## Editar código
 
@@ -88,6 +92,12 @@ Em TypeScript, JavaScript, Vue, PHP e Python a definição é exata. Nas outras 
 
 **Chavetas:** cada nível tem a sua cor. O par onde está o cursor fica em destaque e uma linha vertical liga quem abre a quem fecha. Nos blocos compridos, ao lado do fecho aparece a linha que o abriu; clique nela para lá ir.
 
+**Procurar no ficheiro:** `Ctrl+F` procura e `Ctrl+H` substitui. `Enter` avança e `Shift+Enter` recua. Os botões `Aa`, `ab` e `.*` ligam maiúsculas, palavra inteira e expressões regulares.
+
+**Formatar:** `Shift+Alt+F` arruma o ficheiro com o Prettier (JavaScript, TypeScript, Vue, HTML, CSS, JSON, YAML, Markdown e PHP), respeitando as regras do projeto se as houver. Go, Rust e Python usam o formatador da linguagem, se estiver instalado. Nas Definições pode ligar "Formatar ao guardar", que vem desligado.
+
+**Ler Markdown:** num ficheiro `.md`, o ícone do livro no topo, ou `Ctrl+Shift+V`, abre-o formatado ao lado e acompanha o que escreve.
+
 **Minimapa:** à direita. Clique ou arraste para andar no ficheiro. Mostra também as alterações do git e os erros.
 
 **Git blame:** ao fim da linha atual aparece quem a escreveu, há quanto tempo e em que commit. Passe o rato por cima, ou `Ctrl+Alt+B`, para ver a mensagem completa, o que mudou, o histórico e a ligação para o GitLab ou GitHub. "Explicar" põe a pergunta no Claude sem a enviar. Por cima das classes há um resumo dos autores.
@@ -102,6 +112,7 @@ O minimapa, o blame e o resumo dos autores desligam-se nas Definições (`Ctrl+,
 | `Ctrl+Alt+P` | Mudar de projeto |
 | `Ctrl+O` / `Ctrl+N` | Abrir pasta / novo ficheiro |
 | `Ctrl+S` / `Ctrl+Alt+S` | Guardar / guardar tudo |
+| `Shift+Alt+F` / `Ctrl+Shift+V` | Formatar / ler Markdown |
 | `Ctrl+W` / `Ctrl+Tab` | Fechar / mudar de separador |
 | `Ctrl+Shift+P` | Todos os comandos |
 | `Ctrl+P` | Conversas do Claude (igual ao seu VS Code) |
@@ -121,7 +132,7 @@ No terminal: `Ctrl+Shift+C` e `Ctrl+Shift+V` copiam e colam, e `Shift+Enter` faz
 
 ## Docker
 
-O separador mostra os contentores agrupados por projeto, com a **RAM de cada um** e o pico desde que abriu o painel. No topo está a RAM total.
+O separador mostra os contentores agrupados por projeto, com a **RAM de cada um**, o processador (100% é a máquina inteira) e o pico desde que abriu o painel. No topo está a RAM total.
 
 - **Contentores:** ligar, parar, reiniciar, ver registos, abrir terminal, ver ficheiros, inspecionar e remover. Um clique na porta abre o site.
 - **Compose:** ligar e desligar projetos inteiros.
@@ -130,7 +141,7 @@ O separador mostra os contentores agrupados por projeto, com a **RAM de cada um*
 
 ## Sites locais e telemóvel
 
-`Ctrl+Shift+L` lista o que está a correr em localhost, incluindo portas de contentores. Escolha um para o ver ao lado do código. Certificados HTTPS locais não dão aviso.
+`Ctrl+Shift+L` lista o que está a correr em localhost, incluindo portas de contentores. Escolha um para o ver ao lado do código. Certificados HTTPS locais não dão aviso, e o site pode falar com APIs noutras portas de localhost.
 
 `Ctrl+Shift+M` mostra o site dentro de um telemóvel, com o tamanho, o toque e a identificação do aparelho. Em **Aparelhos** escolhe os modelos; o botão ao lado roda o ecrã.
 

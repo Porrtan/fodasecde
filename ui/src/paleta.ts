@@ -4,7 +4,7 @@ import { abrir } from './editor';
 
 export interface Op { t: string; s?: string; k?: string; i?: string; f: () => void; fich?: string }
 /** Pontuação difusa: letras por ordem, com bónus em inícios de palavra e no nome do ficheiro. */
-function pontua(q: string, t: string) {
+export function pontua(q: string, t: string) {
   if (!q) return 1; const a = q.toLowerCase(), b = t.toLowerCase(), ini = b.lastIndexOf('/') + 1, dir = b.indexOf(a, ini); if (dir >= 0) return 1000 - (dir - ini) * 2 - (b.length - ini);
   const qq = b.indexOf(a); if (qq >= 0) return 600 - b.length; let i = 0, p = 0, ult = -2; for (let j = 0; j < b.length && i < a.length; j++) if (b[j] === a[i]) { p += j === ult + 1 ? 6 : /[\/._\s-]/.test(b[j - 1] || '/') ? 8 : 1; ult = j; i++; } return i === a.length ? p - b.length * .05 : -1;
 }

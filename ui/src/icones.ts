@@ -95,3 +95,5 @@ export { default as bookmarkPlus } from 'lucide-static/icons/bookmark-plus.svg';
 export { default as server } from 'lucide-static/icons/server.svg';
 export { default as user } from 'lucide-static/icons/user.svg';
 export { default as map } from 'lucide-static/icons/map.svg';
+export { default as bookOpen } from 'lucide-static/icons/book-open.svg';
+export { default as alignLeft } from 'lucide-static/icons/text-align-start.svg';
