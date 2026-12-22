@@ -69,6 +69,11 @@ jobs:
           $k = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
           New-Item -Force $k | Out-Null
           Set-ItemProperty $k 'fodasecode.exe' '--remote-debugging-port=9222'
+      - name: Ligar o Docker (às vezes a máquina arranca com o serviço parado)
+        run: |
+          Start-Service docker
+          foreach ($i in 1..30) { docker version | Out-Null; if ($LASTEXITCODE -eq 0) { exit 0 }; Start-Sleep 2 }
+          Write-Error 'O Docker não arrancou.'; exit 1
       - run: node testes/windows.mjs pacote
         timeout-minutes: 15
       - uses: actions/upload-artifact@v4
