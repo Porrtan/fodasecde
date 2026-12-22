@@ -110,10 +110,25 @@ type geometria struct{ W, H, Max int }
 
 func ficheiroJanela() string { return filepath.Join(dataDir, "janela.json") }
 
+func lerJanela() (g geometria) {
+	if b, err := os.ReadFile(ficheiroJanela()); err == nil {
+		json.Unmarshal(b, &g)
+	}
+	return
+}
+
 //export goGuardarJanela
 func goGuardarJanela(w, h, max C.int) {
-	b, _ := json.Marshal(geometria{int(w), int(h), int(max)})
-	os.WriteFile(ficheiroJanela(), b, 0o644)
+	g := geometria{int(w), int(h), int(max)}
+	if max != 0 { // maximizada, o tamanho é o do ecrã: guarda-se o que tinha antes
+		if a := lerJanela(); a.W > 0 {
+			g.W, g.H = a.W, a.H
+		} else {
+			g.W, g.H = 1360, 860
+		}
+	}
+	b, _ := json.Marshal(g)
+	gravarAtomico(ficheiroJanela(), b, 0o644)
 }
 
 var comJanela bool
@@ -126,10 +141,7 @@ func ajustarNvidia() {
 }
 
 func correrJanela(url string) {
-	g := geometria{1360, 860, 0}
-	if b, err := os.ReadFile(ficheiroJanela()); err == nil {
-		json.Unmarshal(b, &g)
-	}
+	g := lerJanela()
 	if g.W < 600 || g.H < 400 {
 		g.W, g.H = 1360, 860
 	}

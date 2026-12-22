@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -27,33 +30,69 @@ import (
 // ---------- Docker Engine ----------
 
 var (
-	dockMu      sync.Mutex
-	dockHost    string
-	dockCliente *http.Client
-	dockVisto   time.Time
+	dockMu       sync.Mutex
+	dockHost     string
+	dockCliente  *http.Client
+	dockVisto    time.Time
+	dockARenovar bool
 )
 
+// docker devolve a ligação em uso. Perguntar ao programa qual é o contexto pode demorar, por isso
+// só se espera por ele da primeira vez; depois renova-se à parte.
 func docker() (*http.Client, error) {
 	dockMu.Lock()
 	defer dockMu.Unlock()
-	if dockCliente != nil && time.Since(dockVisto) < 15*time.Second {
+	if dockCliente != nil {
+		if time.Since(dockVisto) > 15*time.Second && !dockARenovar {
+			dockARenovar = true
+			go func() {
+				host, err := hostDocker()
+				dockMu.Lock()
+				defer dockMu.Unlock()
+				dockARenovar = false
+				if err == nil {
+					err = usarDocker(host)
+				}
+				if err != nil {
+					dockCliente = nil
+				}
+			}()
+		}
 		return dockCliente, nil
 	}
-	host := os.Getenv("DOCKER_HOST")
-	if host == "" {
-		b, err := comando("docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}").Output()
-		if err != nil {
-			return nil, errors.New("o Docker não está instalado ou o contexto é inválido")
-		}
-		host = strings.TrimSpace(string(b))
+	host, err := hostDocker()
+	if err == nil {
+		err = usarDocker(host)
 	}
+	return dockCliente, err
+}
+func hostDocker() (string, error) {
+	if h := os.Getenv("DOCKER_HOST"); h != "" {
+		return h, nil
+	}
+	ctx, parar := context.WithTimeout(context.Background(), 6*time.Second)
+	defer parar()
+	c := comandoCtx(ctx, "docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
+	c.WaitDelay = time.Second
+	b, err := c.Output()
+	if ctx.Err() != nil {
+		return "", errors.New("o Docker demorou demasiado a responder")
+	}
+	if err != nil {
+		return "", errors.New("o Docker não está instalado ou o contexto é inválido")
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+
+// usarDocker é chamada com o trinco fechado.
+func usarDocker(host string) error {
 	dockVisto = time.Now()
 	if host == dockHost && dockCliente != nil {
-		return dockCliente, nil
+		return nil
 	}
 	rede, end, _ := strings.Cut(host, "://")
 	if rede != "unix" && rede != "tcp" && rede != "npipe" {
-		return nil, errors.New("contextos " + rede + " não são suportados; mude para um contexto local")
+		return errors.New("contextos " + rede + " não são suportados; mude para um contexto local")
 	}
 	dockHost = host
 	dockCliente = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -62,7 +101,7 @@ func docker() (*http.Client, error) {
 		}
 		return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, rede, end)
 	}, MaxIdleConns: 8, IdleConnTimeout: 30 * time.Second}}
-	return dockCliente, nil
+	return nil
 }
 
 func apiDockerEngine(w http.ResponseWriter, r *http.Request) {
@@ -81,6 +120,10 @@ func apiDockerEngine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotModified { // “já estava assim”: para nós correu bem
+		responder(w, map[string]bool{"ok": true})
+		return
+	}
 	w.Header().Set("Content-Type", res.Header.Get("Content-Type"))
 	w.WriteHeader(res.StatusCode)
 	io.Copy(w, res.Body)
@@ -212,14 +255,19 @@ var (
 	semVerif  = &tls.Config{InsecureSkipVerify: true} // só usado para endereços desta máquina
 )
 
-func sondar(p int) porta {
-	r := porta{Porta: p}
-	c := &http.Client{Timeout: 2500 * time.Millisecond, Transport: &http.Transport{TLSClientConfig: semVerif, DisableKeepAlives: true},
+// sondar vê se há um site na porta. O segundo valor diz se ficou sem resposta a tempo.
+func sondar(p int, espera time.Duration) (porta, bool) {
+	r, lenta := porta{Porta: p}, false
+	c := &http.Client{Timeout: espera, Transport: &http.Transport{TLSClientConfig: semVerif, DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	for _, esq := range []string{"http", "https"} {
 		u := fmt.Sprintf("%s://localhost:%d/", esq, p)
 		res, err := c.Get(u)
 		if err != nil {
+			var ne net.Error
+			if lenta = errors.As(err, &ne) && ne.Timeout(); lenta {
+				break // está ligado, mas ocupado: não vale a pena tentar em https
+			}
 			continue
 		}
 		b, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
@@ -233,7 +281,7 @@ func sondar(p int) porta {
 		}
 		break
 	}
-	return r
+	return r, lenta && r.URL == ""
 }
 func apiPortas(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("limpar") != "" {
@@ -284,11 +332,21 @@ func apiPortas(w http.ResponseWriter, r *http.Request) {
 			sondaMu.Unlock()
 			if !ok {
 				sem <- true
-				s = sondar(p)
+				var lenta bool
+				s, lenta = sondar(p, 2500*time.Millisecond)
 				<-sem
 				sondaMu.Lock()
 				sondas[ch] = s
 				sondaMu.Unlock()
+				if lenta { // um projeto grande pode demorar a compilar a primeira página: espera-se por ele à parte
+					go func() {
+						if s, _ := sondar(p, time.Minute); s.URL != "" {
+							sondaMu.Lock()
+							sondas[ch] = s
+							sondaMu.Unlock()
+						}
+					}()
+				}
 			}
 			s.Processo = ino
 			mu.Lock()
@@ -321,6 +379,30 @@ type proxy struct {
 	alvo   *url.URL
 	movel  string
 	origem string
+	usado  time.Time // com proxMu fechado
+	ativos atomic.Int32
+	ls     []net.Listener
+}
+
+const maxProxies = 40
+
+// arrumarProxies fecha o que está parado há mais tempo quando já há muitos. É chamada com proxMu fechado.
+func arrumarProxies() {
+	for len(proxies) >= maxProxies {
+		velho := ""
+		for k, p := range proxies {
+			if p.ativos.Load() == 0 && (velho == "" || p.usado.Before(proxies[velho].usado)) {
+				velho = k
+			}
+		}
+		if velho == "" {
+			return
+		}
+		for _, l := range proxies[velho].ls {
+			l.Close()
+		}
+		delete(proxies, velho)
+	}
 }
 
 var (
@@ -331,7 +413,6 @@ var (
 		"android": "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Mobile Safari/537.36",
 	}
 	reHead = regexp.MustCompile(`(?i)<head[^>]*>`)
-	reFA   = regexp.MustCompile(`(?i)(frame-ancestors|upgrade-insecure-requests)[^;]*;?`)
 )
 
 func eLoopback(h string) bool {
@@ -362,8 +443,10 @@ func obterProxy(alvo *url.URL, movel string) (*proxy, error) {
 	proxMu.Lock()
 	defer proxMu.Unlock()
 	if p := proxies[ch]; p != nil {
+		p.usado = time.Now()
 		return p, nil
 	}
+	arrumarProxies()
 	// A mesma porta de cada vez, para o site não perder a sessão nem o que guardou no navegador.
 	x := fnv.New32a()
 	x.Write([]byte(ch))
@@ -374,7 +457,7 @@ func obterProxy(alvo *url.URL, movel string) (*proxy, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &proxy{porta: l[0].Addr().(*net.TCPAddr).Port, alvo: base, movel: movel}
+	p := &proxy{porta: l[0].Addr().(*net.TCPAddr).Port, alvo: base, movel: movel, usado: time.Now(), ls: l}
 	p.origem = fmt.Sprintf("http://localhost:%d", p.porta)
 	proxies[ch] = p
 	rp := &httputil.ReverseProxy{
@@ -427,6 +510,13 @@ func obterProxy(alvo *url.URL, movel string) (*proxy, error) {
 			io.WriteString(w, o.origem)
 			return
 		}
+		p.ativos.Add(1)
+		defer func() {
+			p.ativos.Add(-1)
+			proxMu.Lock()
+			p.usado = time.Now()
+			proxMu.Unlock()
+		}()
 		rp.ServeHTTP(w, r)
 	})
 	for _, x := range l {
@@ -468,6 +558,99 @@ func escutar(porta int) ([]net.Listener, error) {
 	return l, nil
 }
 
+// ajustarCSP deixa a página abrir aqui dentro, com o nosso script e com os outros serviços desta máquina, e mantém o resto.
+func ajustarCSP(v, nonce, origem string) string {
+	var ds [][]string
+	onde := map[string]int{}
+	for _, d := range strings.Split(v, ";") {
+		c := strings.Fields(d)
+		if len(c) == 0 {
+			continue
+		}
+		c[0] = strings.ToLower(c[0])
+		if _, ja := onde[c[0]]; ja || c[0] == "frame-ancestors" || c[0] == "upgrade-insecure-requests" || c[0] == "block-all-mixed-content" {
+			continue
+		}
+		onde[c[0]] = len(ds)
+		ds = append(ds, c)
+	}
+	junta := func(nome string, valores ...string) {
+		i, ok := onde[nome]
+		if !ok {
+			o, tem := onde["default-src"]
+			if !tem {
+				return // sem regra, está tudo permitido
+			}
+			i = len(ds)
+			onde[nome] = i
+			ds = append(ds, append([]string{nome}, ds[o][1:]...))
+		}
+		d := ds[i][:1:1]
+		for _, x := range ds[i][1:] {
+			if !strings.EqualFold(x, "'none'") {
+				d = append(d, x)
+			}
+		}
+		ds[i] = append(d, valores...)
+	}
+	script := func(nome string) {
+		i, ok := onde[nome]
+		if !ok {
+			i, ok = onde["default-src"]
+		}
+		if !ok {
+			return
+		}
+		// Um nonce anula o 'unsafe-inline': só se junta quando a página já não depende dele.
+		inline, seguro := false, false
+		for _, x := range ds[i][1:] {
+			x = strings.ToLower(x)
+			inline = inline || x == "'unsafe-inline'"
+			seguro = seguro || strings.HasPrefix(x, "'nonce-") || strings.HasPrefix(x, "'sha")
+		}
+		if inline && !seguro {
+			junta(nome, origem+"/__fodasecode.js")
+		} else {
+			junta(nome, "'nonce-"+nonce+"'")
+		}
+	}
+	if _, ok := onde["script-src-elem"]; ok {
+		script("script-src-elem")
+	} else {
+		script("script-src")
+	}
+	junta("connect-src", origem, "http://localhost:*", "ws://localhost:*")
+	out := make([]string, len(ds))
+	for i, d := range ds {
+		out[i] = strings.Join(d, " ")
+	}
+	return strings.Join(out, "; ")
+}
+
+// trocarEndereco muda o endereço do site pelo do proxy, sem tocar noutro que só comece da mesma maneira (:3000 e :30001).
+func trocarEndereco(b []byte, de, para string) []byte {
+	d := []byte(de)
+	if !bytes.Contains(b, d) {
+		return b
+	}
+	out := make([]byte, 0, len(b)+256)
+	for {
+		i := bytes.Index(b, d)
+		if i < 0 {
+			return append(out, b...)
+		}
+		out = append(out, b[:i]...)
+		b = b[i+len(d):]
+		if len(b) > 0 && (b[0] >= '0' && b[0] <= '9' || b[0] >= 'a' && b[0] <= 'z' || b[0] >= 'A' && b[0] <= 'Z' || b[0] == '-' || b[0] == '_' || (b[0] == ':' || b[0] == '.') && len(b) > 1 && b[1] > ' ' && b[1] != '<' && b[1] != '"' && b[1] != '\'') {
+			out = append(out, d...)
+		} else {
+			out = append(out, para...)
+		}
+	}
+}
+
+const maxHTML = 16 << 20
+
 func (p *proxy) ajustar(r *http.Response) error {
 	h := r.Header
 	// O navegador continua a aplicar o CORS; só o nome da origem é que muda dos dois lados.
@@ -479,9 +662,17 @@ func (p *proxy) ajustar(r *http.Response) error {
 	h.Del("X-Frame-Options")
 	h.Del("Strict-Transport-Security")
 	h.Del("Cross-Origin-Opener-Policy")
-	for _, n := range []string{"Content-Security-Policy", "Content-Security-Policy-Report-Only"} {
-		if v := h.Get(n); v != "" {
-			h.Set(n, reFA.ReplaceAllString(v, ""))
+	nonce := ""
+	if l := h["Content-Security-Policy"]; len(l) > 0 {
+		b := make([]byte, 12)
+		rand.Read(b)
+		nonce = hex.EncodeToString(b)
+		for i, v := range l {
+			ps := strings.Split(v, ",") // cada vírgula separa uma política
+			for j := range ps {
+				ps[j] = ajustarCSP(ps[j], nonce, p.origem)
+			}
+			l[i] = strings.Join(ps, ",")
 		}
 	}
 	if cs := h["Set-Cookie"]; cs != nil {
@@ -527,13 +718,25 @@ func (p *proxy) ajustar(r *http.Response) error {
 	if !strings.HasPrefix(h.Get("Content-Type"), "text/html") || h.Get("Content-Encoding") != "" || r.Body == nil || r.Request.Method == "HEAD" {
 		return nil
 	}
-	b, err := io.ReadAll(r.Body)
-	r.Body.Close()
+	corpo := r.Body
+	b, err := io.ReadAll(io.LimitReader(corpo, maxHTML+1))
 	if err != nil {
+		corpo.Close()
 		return err
 	}
-	b = bytes.ReplaceAll(b, []byte(p.alvo.String()), []byte(p.origem))
+	if len(b) > maxHTML { // uma página deste tamanho segue como está, sem passar toda pela memória
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(b), corpo), corpo}
+		return nil
+	}
+	corpo.Close()
+	b = trocarEndereco(b, p.alvo.String(), p.origem)
 	tag := []byte(`<script src="/__fodasecode.js"></script>`)
+	if nonce != "" {
+		tag = []byte(`<script nonce="` + nonce + `" src="/__fodasecode.js"></script>`)
+	}
 	if m := reHead.FindIndex(b); m != nil {
 		b = append(b[:m[1]:m[1]], append(tag, b[m[1]:]...)...)
 	} else if bytes.Contains(bytes.ToLower(b[:min(len(b), 500)]), []byte("<html")) || bytes.Contains(bytes.ToLower(b[:min(len(b), 500)]), []byte("<!doctype")) {

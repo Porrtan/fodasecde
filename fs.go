@@ -5,17 +5,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/coder/websocket"
@@ -103,6 +106,45 @@ func apiLerFicheiro(w http.ResponseWriter, r *http.Request) {
 	responderCru(w, res)
 }
 
+// porCimaDe escreve no próprio ficheiro, para quando não se pode trocá-lo por outro.
+// Primeiro reserva o espaço que falta: com o disco cheio, falha antes de tocar no que lá estava.
+func porCimaDe(c string, b []byte, modo fs.FileMode) error {
+	f, err := os.OpenFile(c, os.O_RDWR|os.O_CREATE, modo)
+	if err != nil {
+		return err
+	}
+	antes, err := io.ReadAll(f)
+	if err != nil {
+		f.Close()
+		return err
+	}
+	n := len(antes)
+	if len(b) > n {
+		if _, err = f.WriteAt(b[n:], int64(n)); err == nil {
+			err = f.Sync()
+		}
+		if err != nil {
+			f.Truncate(int64(n))
+			f.Close()
+			return err
+		}
+	}
+	if _, err = f.WriteAt(b[:min(n, len(b))], 0); err == nil {
+		err = f.Truncate(int64(len(b)))
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if err != nil {
+		f.WriteAt(antes, 0)
+		f.Truncate(int64(n))
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	return err
+}
+
 func gravarAtomico(c string, b []byte, modo fs.FileMode) error {
 	if real, err := filepath.EvalSymlinks(c); err == nil {
 		c = real
@@ -112,12 +154,12 @@ func gravarAtomico(c string, b []byte, modo fs.FileMode) error {
 		modo = st.Mode().Perm()
 		var porCima bool
 		if uid, gid, porCima = donoDe(st); porCima {
-			return os.WriteFile(c, b, modo)
+			return porCimaDe(c, b, modo)
 		}
 	}
 	f, err := os.CreateTemp(filepath.Dir(c), ".fodasecode-*")
 	if err != nil { // pasta sem escrita, mas o ficheiro pode ter
-		return os.WriteFile(c, b, modo)
+		return porCimaDe(c, b, modo)
 	}
 	defer os.Remove(f.Name())
 	if _, err = f.Write(b); err == nil {
@@ -131,10 +173,10 @@ func gravarAtomico(c string, b []byte, modo fs.FileMode) error {
 	}
 	os.Chmod(f.Name(), modo)
 	if gid >= 0 && os.Chown(f.Name(), uid, gid) != nil {
-		return os.WriteFile(c, b, modo)
+		return porCimaDe(c, b, modo)
 	}
 	if err := renomear(f.Name(), c); err != nil {
-		return os.WriteFile(c, b, modo) // em Windows, outro programa pode ter o ficheiro aberto
+		return porCimaDe(c, b, modo) // em Windows, outro programa pode ter o ficheiro aberto
 	}
 	return nil
 }
@@ -163,6 +205,9 @@ func apiGravar(w http.ResponseWriter, r *http.Request) {
 			b = append(b, byte(x))
 		}
 	}
+	if q.Mtime == 0 { // novo ou apagado entretanto: a pasta também pode já não existir
+		os.MkdirAll(filepath.Dir(q.Caminho), 0o755)
+	}
 	if err := gravarAtomico(q.Caminho, b, 0o644); err != nil {
 		falhar(w, 500, err.Error())
 		return
@@ -174,12 +219,21 @@ func apiGravar(w http.ResponseWriter, r *http.Request) {
 	}
 	responder(w, map[string]any{"mtime": st.ModTime().UnixNano() / 1e6})
 }
+
+// comRecuo diz se o caminho tem “..”: um nome escrito à mão não pode sair da pasta escolhida.
+func comRecuo(c string) bool {
+	return slices.Contains(strings.Split(filepath.ToSlash(c), "/"), "..")
+}
 func apiCriar(w http.ResponseWriter, r *http.Request) {
 	var q struct {
 		Caminho string
 		Pasta   bool
 	}
 	if !ler(w, r, &q) {
+		return
+	}
+	if comRecuo(q.Caminho) {
+		falhar(w, 400, "o nome não pode ter “..”")
 		return
 	}
 	if _, err := os.Lstat(q.Caminho); err == nil {
@@ -190,7 +244,10 @@ func apiCriar(w http.ResponseWriter, r *http.Request) {
 		terminar(w, os.MkdirAll(q.Caminho, 0o755))
 		return
 	}
-	os.MkdirAll(filepath.Dir(q.Caminho), 0o755)
+	if err := os.MkdirAll(filepath.Dir(q.Caminho), 0o755); err != nil {
+		terminar(w, err)
+		return
+	}
 	f, err := os.OpenFile(q.Caminho, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err == nil {
 		f.Close()
@@ -202,7 +259,13 @@ func apiMover(w http.ResponseWriter, r *http.Request) {
 	if !ler(w, r, &q) {
 		return
 	}
-	if _, err := os.Lstat(q.Para); err == nil {
+	if comRecuo(q.Para) {
+		falhar(w, 400, "o nome não pode ter “..”")
+		return
+	}
+	// Em Windows, “Nota.txt” e “nota.txt” são o mesmo ficheiro: mudar só as maiúsculas não é um conflito.
+	de, _ := os.Lstat(q.De)
+	if para, err := os.Lstat(q.Para); err == nil && !(de != nil && os.SameFile(de, para) && strings.EqualFold(q.De, q.Para)) {
 		falhar(w, 409, "já existe um ficheiro com esse nome")
 		return
 	}
@@ -222,8 +285,21 @@ func listarFicheiros(ctx context.Context, raiz string, max int) []string {
 	cmd := comandoCtx(ctx, "git", "ls-files", "-co", "--exclude-standard", "-z")
 	cmd.Dir = raiz
 	if b, err := cmd.Output(); err == nil && len(b) > 0 {
-		l := strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
-		return l[:min(len(l), max)]
+		// O git ainda conta os que foram apagados do disco, e repete os que estão em conflito.
+		fora := map[string]bool{}
+		ap := comandoCtx(ctx, "git", "ls-files", "-d", "-z")
+		ap.Dir = raiz
+		d, _ := ap.Output()
+		for _, f := range strings.Split(string(d), "\x00") {
+			fora[f] = true
+		}
+		l := []string{}
+		for _, f := range strings.Split(string(b), "\x00") {
+			if !fora[f] && len(l) < max && (len(l) == 0 || l[len(l)-1] != f) {
+				l = append(l, f)
+			}
+		}
+		return l
 	}
 	var l []string
 	filepath.WalkDir(raiz, func(p string, d fs.DirEntry, err error) error {
@@ -293,6 +369,15 @@ type ocorrencia struct {
 	Coluna   int    `json:"c"`
 	Fim      int    `json:"e"`
 	Texto    string `json:"t"`
+	Pos      int    `json:"p"` // na linha inteira, como o editor conta
+	Tam      int    `json:"n"`
+}
+
+func tamUTF16(s string) (n int) {
+	for _, r := range s {
+		n += max(1, utf16.RuneLen(r))
+	}
+	return
 }
 
 func apiProcurar(w http.ResponseWriter, r *http.Request) {
@@ -301,13 +386,14 @@ func apiProcurar(w http.ResponseWriter, r *http.Request) {
 	if q.Get("regex") == "" {
 		pad = regexp.QuoteMeta(pad)
 	}
+	comRegex := q.Get("regex") != ""
 	if q.Get("palavra") != "" {
 		pad = `\b(?:` + pad + `)\b`
 	}
 	if q.Get("maiusculas") == "" {
-		pad = "(?i)" + pad
+		pad = "(?i:" + pad + ")"
 	}
-	re, err := regexp.Compile(pad)
+	re, err := regexp.Compile("(?m)" + pad) // ^ e $ valem em cada linha
 	if err != nil {
 		falhar(w, 400, "expressão inválida")
 		return
@@ -330,34 +416,42 @@ func apiProcurar(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				b, err := os.ReadFile(p)
-				if err != nil || bytes.IndexByte(b[:min(len(b), 4000)], 0) >= 0 || !re.Match(b) {
+				if err != nil || bytes.IndexByte(b[:min(len(b), 4000)], 0) >= 0 {
+					continue
+				}
+				if comRegex {
+					b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
+				}
+				if !re.Match(b) {
 					continue
 				}
 				sc := bufio.NewScanner(bytes.NewReader(b))
 				sc.Buffer(nil, 4<<20)
 				for n := 1; sc.Scan(); n++ {
 					t := sc.Text()
-					m := re.FindStringIndex(t)
-					if m == nil || m[0] == m[1] {
-						continue
-					}
-					ini := 0
-					if m[0] > 60 {
-						ini = m[0] - 40
-						for ini > 0 && !utf8.RuneStart(t[ini]) {
-							ini--
+					for _, m := range re.FindAllStringIndex(t, 50) {
+						if m[0] == m[1] {
+							continue
 						}
+						ini := 0
+						if m[0] > 60 {
+							ini = m[0] - 40
+							for ini > 0 && !utf8.RuneStart(t[ini]) {
+								ini--
+							}
+						}
+						fim := min(len(t), max(m[1], ini+240))
+						for fim < len(t) && !utf8.RuneStart(t[fim]) {
+							fim++
+						}
+						col := utf8.RuneCountInString(t[ini:m[0]])
+						o := ocorrencia{f, n, col, col + utf8.RuneCountInString(t[m[0]:m[1]]), t[ini:fim], tamUTF16(t[:m[0]]), tamUTF16(t[m[0]:m[1]])}
+						mu.Lock()
+						res = append(res, o)
+						mu.Unlock()
+						total.Add(1)
 					}
-					fim := min(len(t), max(m[1], ini+240))
-					for fim < len(t) && !utf8.RuneStart(t[fim]) {
-						fim++
-					}
-					col := utf8.RuneCountInString(t[ini:m[0]])
-					o := ocorrencia{f, n, col, col + utf8.RuneCountInString(t[m[0]:m[1]]), t[ini:fim]}
-					mu.Lock()
-					res = append(res, o)
-					mu.Unlock()
-					if total.Add(1) >= limite {
+					if total.Load() >= limite {
 						break
 					}
 				}
@@ -376,12 +470,20 @@ func apiProcurar(w http.ResponseWriter, r *http.Request) {
 		if res[i].Ficheiro != res[j].Ficheiro {
 			return res[i].Ficheiro < res[j].Ficheiro
 		}
-		return res[i].Linha < res[j].Linha
+		if res[i].Linha != res[j].Linha {
+			return res[i].Linha < res[j].Linha
+		}
+		return res[i].Pos < res[j].Pos
 	})
 	responder(w, map[string]any{"res": res, "limite": len(res) >= limite})
 }
 
 // ---------- vigia de ficheiros ----------
+
+// O git cria e apaga index.lock e semelhantes a toda a hora. Os outros .lock (yarn.lock, Cargo.lock) são ficheiros normais.
+func deTrinco(c string) bool {
+	return strings.HasSuffix(c, ".lock") && strings.Contains(filepath.ToSlash(c), "/.git/")
+}
 
 // O cliente envia a lista de pastas visíveis; só essas são vigiadas.
 func wsEventos(w http.ResponseWriter, r *http.Request) {
@@ -397,9 +499,28 @@ func wsEventos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer v.Close()
+	// Pastas pedidas; o valor diz se estão mesmo a ser vigiadas.
+	atuais := map[string]bool{}
+	var mu sync.Mutex
+	// Uma pasta apagada deixa de ser vigiada: quando volta a existir, vigia-se de novo.
+	revigiar := func(criadas map[string]bool) (l []string) {
+		mu.Lock()
+		defer mu.Unlock()
+		for d, ok := range atuais {
+			for c := range criadas {
+				if ok = ok && d != c && !strings.HasPrefix(d, c+string(filepath.Separator)); !ok {
+					break
+				}
+			}
+			if !ok && existeF(d) && v.Add(d) == nil {
+				atuais[d] = true
+				l = append(l, d)
+			}
+		}
+		return
+	}
 	go func() {
 		defer parar()
-		atuais := map[string]bool{}
 		for {
 			_, b, err := c.Read(ctx)
 			if err != nil {
@@ -410,22 +531,21 @@ func wsEventos(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			novas := map[string]bool{}
+			mu.Lock()
 			for _, d := range l {
 				d = nativo(d)
-				novas[d] = true
-				if !atuais[d] {
-					v.Add(d)
-				}
+				novas[d] = atuais[d] || v.Add(d) == nil
 			}
 			for d := range atuais {
-				if !novas[d] {
+				if _, fica := novas[d]; !fica {
 					v.Remove(d)
 				}
 			}
 			atuais = novas
+			mu.Unlock()
 		}
 	}()
-	pend := map[string]bool{}
+	pend, criadas := map[string]bool{}, map[string]bool{}
 	t := time.NewTimer(time.Hour)
 	for {
 		select {
@@ -435,15 +555,29 @@ func wsEventos(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			if e.Op == fsnotify.Chmod || strings.HasSuffix(e.Name, ".lock") || strings.Contains(filepath.Base(e.Name), ".fodasecode-") {
+			if e.Op == fsnotify.Chmod || deTrinco(e.Name) || strings.Contains(filepath.Base(e.Name), ".fodasecode-") {
 				continue
 			}
 			if len(pend) == 0 {
 				t.Reset(180 * time.Millisecond)
 			}
 			pend[e.Name] = true
+			mu.Lock()
+			if _, minha := atuais[e.Name]; minha && e.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
+				atuais[e.Name] = false
+			}
+			mu.Unlock()
+			if e.Op&fsnotify.Create != 0 {
+				if st, err := os.Lstat(e.Name); err == nil && st.IsDir() {
+					criadas[e.Name] = true
+				}
+			}
 		case <-v.Errors:
 		case <-t.C:
+			for _, d := range revigiar(criadas) {
+				pend[d] = true
+			}
+			criadas = map[string]bool{}
 			l := make([]string, 0, len(pend))
 			for p := range pend {
 				l = append(l, p)

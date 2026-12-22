@@ -1,5 +1,5 @@
 import { paraHtml } from './markdown';
-import { api, app, aviso, base, btIcone, emitir, erro, h, haQuanto, icone, junto, menu, menuDe, ouvir, qs, vazio, ws, type Item, deSistema } from './util';
+import { api, app, aviso, base, btIcone, confirma, emitir, erro, h, haQuanto, icone, junto, menu, menuDe, ouvir, qs, vazio, ws, type Item, deSistema } from './util';
 import { abrir, editorAtivo } from './editor';
 import { copiar, grupos } from './grupos';
 import { abrirLigacao, novo } from './terminal';
@@ -7,13 +7,15 @@ import { abrirCaminho } from './navegar';
 
 const MODOS: Record<string, [string, string]> = { default: ['Perguntar sempre', 'shield-question-mark'], acceptEdits: ['Aceitar edições', 'pencil'], plan: ['Só planear', 'list-checks'], auto: ['Automático', 'sparkles'] };
 const MODELOS: Record<string, string> = { '': 'Modelo', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' };
-let s: WebSocket | null = null, sessao = '', titulo = '', ocupado = false, modo = 'default', modelo = '', nPed = 0, comandos: { name: string; description: string }[] = [], imgs: { tipo: string; b64: string }[] = [], contexto = true, dorme: any, indice: string[] | null = null;
+interface Img { tipo: string; b64: string }
+let aLigar: Promise<void> | null = null, porResponder: { t: string; fs: Img[]; el: HTMLElement } | null = null;
+let s: WebSocket | null = null, sessao = '', titulo = '', ocupado = false, modo = 'default', modelo = '', nPed = 0, comandos: { name: string; description: string }[] = [], imgs: Img[] = [], contexto = true, dorme: any, indice: string[] | null = null;
 const cont = new Map<string, HTMLElement>(); let bolha: { el: HTMLElement; t: string } | null = null, pinta = 0;
 
 const cx = h('div.cl-conversa', { role: 'log', 'aria-live': 'polite' }), txt = h('textarea', { rows: 1, placeholder: 'Pergunte ou peça uma alteração', 'aria-label': 'Mensagem para o Claude', spellcheck: 'false' }), anexos = h('div.cl-anexos'), sug = h('div.cl-sug', { hidden: true });
 const btEnv = h('button.cl-env', { onclick: () => ocupado ? parar() : enviar() }), btModo = h('button.bt.mini', { onclick: (e: MouseEvent) => menuDe(e, Object.entries(MODOS).map(([k, [t]]) => ({ t, ativo: k === modo, f: () => mudaModo(k) }))) }), btModelo = h('button.bt.mini', { onclick: (e: MouseEvent) => menuDe(e, Object.entries(MODELOS).map(([k, t]) => ({ t, ativo: k === modelo, f: () => { modelo = k; app.guarda('claudeModelo', k); if (s) ctl({ subtype: 'set_model', model: k || 'default' }); rodape(); } }))) }), chip = h('button.cl-ctx', { onclick: () => { contexto = !contexto; ctx(); } });
 const tit = h('h2', 'Claude Code'), entrada = h('div.cl-entrada', sug, anexos, txt, h('div.cl-pe', chip, h('span.esp'), btModo, btModelo, btEnv));
-export const el = h('aside.claude', { hidden: true }, h('header', icone('sparkles', 15), tit, h('div.acoes', btIcone('history', 'Conversas anteriores', () => sessoes()), btIcone('plus', 'Nova conversa', () => nova()), btIcone('terminal', 'Continuar no terminal', () => { novo({ cmd: 'claude' + (sessao ? ' --resume ' + sessao : ''), titulo: 'claude' }); }), btIcone('x', 'Fechar', () => mostrar(false)))), cx, entrada);
+export const el = h('aside.claude', { hidden: true }, h('header', icone('sparkles', 15), tit, h('div.acoes', btIcone('history', 'Conversas anteriores', () => sessoes()), btIcone('plus', 'Nova conversa', () => { pedirNova(); }), btIcone('terminal', 'Continuar no terminal', () => { novo({ cmd: 'claude' + (sessao ? ' --resume ' + sessao : ''), titulo: 'claude' }); }), btIcone('x', 'Fechar', () => mostrar(false)))), cx, entrada);
 export function iniciar() { modelo = app.def.claudeModelo || ''; modo = app.def.claudeModo || 'default'; indice = null; if (!(modo in MODOS)) modo = 'default'; nova(); rodape(); ctx(); }
 export function mostrar(v = el.hidden) { el.hidden = !v; app.guarda('claudeAberto', v); emitir('layout'); if (v) txt.focus(); }
 function rodape() { btModo.replaceChildren(icone(MODOS[modo][1], 13), MODOS[modo][0]); btModelo.replaceChildren(MODELOS[modelo]); btEnv.replaceChildren(icone(ocupado ? 'square' : 'arrow-up', 15)); btEnv.title = ocupado ? 'Parar (Esc)' : 'Enviar (Enter)'; btEnv.setAttribute('aria-label', btEnv.title); el.classList.toggle('ocupado', ocupado); }
@@ -22,31 +24,39 @@ function ctx() {
   chip.classList.toggle('off', !contexto); chip.title = contexto ? 'O Claude sabe que ficheiro tem aberto. Clique para não o indicar.' : 'O ficheiro aberto não é indicado. Clique para o indicar.'; chip.replaceChildren(icone(contexto ? 'eye' : 'eye', 13), h('span', a.titulo + l));
 }
 function mudaModo(k: string) { modo = k; app.guarda('claudeModo', k); if (s) ctl({ subtype: 'set_permission_mode', mode: k }); rodape(); }
-export function nova() { desliga(); sessao = ''; titulo = ''; tit.textContent = 'Claude Code'; cont.clear(); bolha = null; cx.replaceChildren(vazio('sparkles', app.projeto ? base(app.projeto) : 'Claude Code', 'Escreva @ para indicar um ficheiro e / para ver os comandos. Pode colar imagens.')); ocupado = false; rodape(); }
-function desliga() { clearTimeout(dorme); const x = s; s = null; x?.close(); }
+export const aTrabalhar = () => ocupado;
+export async function pedirNova() { if (!ocupado || await confirma('Nova conversa', 'O Claude está a meio de uma resposta, que é interrompida.', 'Interromper e começar')) { nova(); return true; } return false; }
+export function nova() { porResponder = null; desliga(); sessao = ''; titulo = ''; tit.textContent = 'Claude Code'; cont.clear(); bolha = null; cx.replaceChildren(vazio('sparkles', app.projeto ? base(app.projeto) : 'Claude Code', 'Escreva @ para indicar um ficheiro e / para ver os comandos. Pode colar imagens.')); ocupado = false; rodape(); }
+function desliga() { clearTimeout(dorme); const x = s; s = null; aLigar = null; x?.close(); }
 /** O processo do Claude só existe enquanto é preciso; depois de 10 minutos parado é fechado e a conversa retoma-se pela sessão. */
 function descansa() { clearTimeout(dorme); dorme = setTimeout(() => { if (!ocupado) desliga(); }, 600000); }
 const manda = (o: any) => s?.send(JSON.stringify(o));
 const ctl = (r: any) => manda({ type: 'control_request', request_id: 'l' + ++nPed, request: r });
 function liga(): Promise<void> {
   if (s?.readyState === 1) return Promise.resolve();
-  return new Promise((ok, mau) => {
+  // Quem chega a meio espera pela mesma ligação: cada ligação é um processo do Claude.
+  if (aLigar) return aLigar; const p: Promise<void> = new Promise<void>((ok, mau) => {
     const w = s = ws('/ws/claude', { cwd: app.projeto || app.casa, sessao, modelo, modo: modo === 'default' ? 'manual' : modo });
-    w.onopen = () => { ctl({ subtype: 'initialize' }); ok(); }; w.onerror = () => mau(new Error('não foi possível iniciar o Claude Code'));
+    w.onopen = () => { if (w !== s) { w.close(); return mau(new Error('a conversa mudou entretanto')); } ctl({ subtype: 'initialize' }); ok(); }; w.onerror = () => { if (w === s) s = null; mau(new Error('não foi possível iniciar o Claude Code')); };
     w.onmessage = e => { if (w === s) try { trata(JSON.parse(e.data)); } catch (x) { console.error(x); } };
-    w.onclose = () => { if (w === s) { s = null; if (ocupado) { ocupado = false; rodape(); } } };
-  });
+    w.onclose = () => { if (w === s) { s = null; if (ocupado) { ocupado = false; rodape(); } devolve(); } };
+  }).finally(() => { if (aLigar === p) aLigar = null; });
+  return aLigar = p;
+}
+/** Se o Claude nem chegou a começar a responder, a mensagem volta à caixa para não se perder. */
+function devolve() {
+  const m = porResponder; porResponder = null; if (!m || txt.value.trim() || imgs.length) return; m.el.remove(); txt.value = m.t; m.fs.forEach(mostraAnexo); altura();
 }
 async function enviar() {
-  let t = txt.value.trim(); if (!t && !imgs.length) return; if (ocupado) return; sug.hidden = true;
-  if (t === '/clear') { txt.value = ''; return nova(); }
+  let t = txt.value.trim(); if (!t && !imgs.length) return; if (t === '/clear') { if (await pedirNova()) { txt.value = ''; altura(); } return; } if (ocupado) return; sug.hidden = true;
   const a = editorAtivo(); let extra = '';
   if (contexto && a && !t.startsWith('/')) { const r = a.view.state.selection.main, d = a.view.state.doc; extra = `\n\n<contexto_do_editor>Ficheiro aberto: ${app.rel(a.caminho)}${r.empty ? '' : `, linhas ${d.lineAt(r.from).number} a ${d.lineAt(r.to).number} selecionadas:\n${a.view.state.sliceDoc(r.from, r.to).slice(0, 12000)}`}</contexto_do_editor>`; }
   const fs = imgs; imgs = []; anexos.replaceChildren(); txt.value = ''; altura(); if (!cont.size && !sessao) cx.replaceChildren();
-  cx.querySelector('.vazio')?.remove(); cx.append(h('div.eu', fs.map(i => h('img', { src: `data:${i.tipo};base64,${i.b64}`, alt: 'Imagem anexada' })), t)); fundo(true);
+  const eu = h('div.eu', fs.map(i => h('img', { src: `data:${i.tipo};base64,${i.b64}`, alt: 'Imagem anexada' })), t);
+  cx.querySelector('.vazio')?.remove(); cx.append(eu); fundo(true); const minha = porResponder = { t, fs, el: eu };
   ocupado = true; rodape(); clearTimeout(dorme);
   try { await liga(); manda({ type: 'user', message: { role: 'user', content: fs.length ? [...fs.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.tipo, data: i.b64 } })), { type: 'text', text: t + extra }] : t + extra } }); }
-  catch (e) { ocupado = false; rodape(); erro(e); }
+  catch (e) { if (porResponder !== minha) return; ocupado = false; rodape(); erro(e); devolve(); }
 }
 function parar() { ctl({ subtype: 'interrupt' }); }
 const fundo = (f = false) => { if (f || cx.scrollHeight - cx.scrollTop - cx.clientHeight < 120) requestAnimationFrame(() => { cx.scrollTop = cx.scrollHeight; }); };
@@ -56,6 +66,7 @@ const caminho = (p: string) => p.startsWith('/') ? p : junto(app.projeto, p);
 
 function trata(m: any) {
   if (m.parent_tool_use_id) return; // passos internos de subagentes
+  if (['stream_event', 'assistant', 'result', 'control_request'].includes(m.type)) porResponder = null;
   switch (m.type) {
     case 'system': if (m.subtype === 'init') { sessao = m.session_id; } break;
     case 'control_response': { const c = m.response?.response?.commands; if (Array.isArray(c)) comandos = c; if (m.response?.subtype === 'error') aviso(m.response.error, 'erro'); break; }
@@ -64,7 +75,7 @@ function trata(m: any) {
     case 'stream_event': { const e = m.event; if (e.type === 'content_block_start' && e.content_block?.type === 'text') { bolha = { el: h('div.ele'), t: '' }; cx.append(bolha.el); } else if (e.type === 'content_block_delta' && e.delta?.type === 'text_delta' && bolha) { bolha.t += e.delta.text; if (!pinta) pinta = requestAnimationFrame(() => { pinta = 0; if (bolha) { bolha.el.replaceChildren(md(bolha.t)); fundo(); } }); } break; }
     case 'assistant': case 'user': mensagem(m); break;
     case 'result': ocupado = false; bolha = null; rodape(); descansa(); if (m.is_error && m.subtype !== 'error_during_execution') cx.append(h('div.cl-erro', m.result || (m.errors || []).join('\n') || 'A resposta foi interrompida.', precisaLogin(m.result))); cx.append(h('div.cl-fim', `${(m.duration_ms / 1000).toFixed(0)} s`)); fundo(); emitir('claudeFim'); if (!document.hasFocus()) emitir('comando', 0); break;
-    case 'fodasecode_fim': if (ocupado) { ocupado = false; rodape(); cx.append(h('div.cl-erro', m.erro?.trim() || 'O Claude Code terminou inesperadamente.', precisaLogin(m.erro))); fundo(); } s = null; break;
+    case 'fodasecode_fim': if (ocupado) { ocupado = false; rodape(); cx.append(h('div.cl-erro', m.erro?.trim() || 'O Claude Code terminou inesperadamente.', precisaLogin(m.erro))); fundo(); devolve(); } s = null; break;
   }
 }
 const precisaLogin = (t = '') => /login|log in|authenticat|API key|401/i.test(t) ? h('button.bt', { onclick: () => { novo({ cmd: 'claude auth login', titulo: 'claude login' }); } }, 'Iniciar sessão') : null;
@@ -95,7 +106,7 @@ function detalhes(n: string, i: any): any {
 }
 function ferramenta(b: any) {
   const [t, d, ic] = resumo(b.name, b.input || {}), e = h('details.ferr', h('summary', icone(ic, 14), h('b', t), h('span', d), icone('chevron-right', 13)), h('div.det', detalhes(b.name, b.input || {})));
-  if (['Edit', 'Write', 'MultiEdit', 'TodoWrite'].includes(b.name)) { e.open = true; e.dataset.semSaida = '1'; } if (b.input?.file_path) { if (b.name !== 'Read') e.dataset.f = deSistema(b.input.file_path); else e.dataset.semSaida = '1'; e.querySelector('summary span:nth-of-type(2)')?.addEventListener('click', (x: Event) => { x.preventDefault(); abrir(b.input.file_path); }); } return e;
+  if (['Edit', 'Write', 'MultiEdit', 'TodoWrite'].includes(b.name)) { e.open = true; e.dataset.semSaida = '1'; } if (b.input?.file_path) { if (b.name !== 'Read') e.dataset.f = deSistema(b.input.file_path); else e.dataset.semSaida = '1'; e.querySelector('summary span:nth-of-type(2)')?.addEventListener('click', (x: Event) => { x.preventDefault(); abrir(deSistema(b.input.file_path)); }); } return e;
 }
 function permissao(m: any) {
   const r = m.request, i = r.input || {}, id = m.request_id; const responde = (x: any) => { manda({ type: 'control_response', response: { subtype: 'success', request_id: id, response: x } }); e.remove(); txt.focus(); };
@@ -115,7 +126,7 @@ export async function sessoes() {
   mostrar(true); const l = await api('/api/claude/sessoes' + qs({ cwd: app.projeto || app.casa })).catch(() => []); if (!l.length) return aviso('Ainda não há conversas nesta pasta.');
   const { escolher } = await import('./paleta'); escolher('Conversas do Claude nesta pasta', l.map((x: any) => ({ t: x.titulo, s: haQuanto(x.quando), f: () => retoma(x.id, x.titulo) })));
 }
-async function retoma(id: string, t: string) { nova(); const l = await api('/api/claude/historico' + qs({ cwd: app.projeto || app.casa, id })).catch(e => { erro(e); return []; }); sessao = id; titulo = t; tit.textContent = t; cx.replaceChildren(); for (const m of l) mensagem(m, true); fundo(true); txt.focus(); }
+async function retoma(id: string, t: string) { if (!(await pedirNova())) return; const l = await api('/api/claude/historico' + qs({ cwd: app.projeto || app.casa, id })).catch(e => { erro(e); return []; }); sessao = id; titulo = t; tit.textContent = t; cx.replaceChildren(); for (const m of l) mensagem(m, true); fundo(true); txt.focus(); }
 
 // ---------- caixa de texto ----------
 const altura = () => { txt.style.height = 'auto'; txt.style.height = Math.min(200, txt.scrollHeight) + 'px'; }; let iSug = 0;
@@ -131,7 +142,8 @@ txt.addEventListener('keydown', (e: KeyboardEvent) => {
   if (!sug.hidden && ['ArrowDown', 'ArrowUp', 'Tab', 'Enter'].includes(e.key)) { e.preventDefault(); const bs = [...sug.children] as HTMLElement[]; if (e.key === 'Tab' || e.key === 'Enter') return aplica(bs[iSug].querySelector('b')!.textContent!); bs[iSug].classList.remove('on'); iSug = (iSug + (e.key === 'ArrowDown' ? 1 : bs.length - 1)) % bs.length; bs[iSug].classList.add('on'); return; }
   if (e.key === 'Escape') { if (!sug.hidden) sug.hidden = true; else if (ocupado) parar(); e.stopPropagation(); } if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); enviar(); }
 });
-function anexa(f: File) { if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) return; const r = new FileReader(); r.onload = () => { const x = { tipo: f.type, b64: String(r.result).split(',')[1] }; imgs.push(x); const b = h('button', { title: 'Retirar imagem', onclick: () => { imgs = imgs.filter(y => y !== x); b.remove(); } }, h('img', { src: r.result, alt: '' })); anexos.append(b); }; r.readAsDataURL(f); }
+function anexa(f: File) { if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) return; const r = new FileReader(); r.onload = () => { mostraAnexo({ tipo: f.type, b64: String(r.result).split(',')[1] }); }; r.readAsDataURL(f); }
+function mostraAnexo(x: Img) { imgs.push(x); const b = h('button', { title: 'Retirar imagem', onclick: () => { imgs = imgs.filter(y => y !== x); b.remove(); } }, h('img', { src: `data:${x.tipo};base64,${x.b64}`, alt: '' })); anexos.append(b); }
 txt.addEventListener('paste', (e: ClipboardEvent) => { for (const f of e.clipboardData?.files || []) { e.preventDefault(); anexa(f); } });
 entrada.addEventListener('dragover', (e: DragEvent) => e.preventDefault()); entrada.addEventListener('drop', (e: DragEvent) => { e.preventDefault(); for (const f of e.dataTransfer?.files || []) anexa(f); const p = e.dataTransfer?.getData('text/plain'); if (p?.startsWith(app.projeto + '/')) { txt.value += `@${app.rel(p)} `; txt.focus(); } });
 ouvir('cursor', ctx); grupos.aoMudar.push(ctx);

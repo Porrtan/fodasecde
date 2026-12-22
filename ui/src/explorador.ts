@@ -1,6 +1,6 @@
 import { api, app, aviso, base, btIcone, confirma, emitir, erro, h, icone, junto, menu, ouvir, pasta, pergunta, qs, type Item, emWindows } from './util';
 import { iconeFicheiro } from './tema';
-import { abrir, editorAtivo, moveu } from './editor';
+import { abrir, editorAtivo, moveu, nomeServe } from './editor';
 import { copiar, grupos } from './grupos';
 import { pontua } from './paleta';
 import { eMarkdown, verMarkdown } from './markdown';
@@ -91,14 +91,14 @@ arv.addEventListener('drop', async (e: DragEvent) => {
 export const aspas = (s: string) => `'${s.replace(/'/g, emWindows() ? `''` : `'\\''`)}'`;
 async function mover(de: string, para: string) { try { await api('/api/fs/mover', { De: de, Para: para }); await moveu(de, para); await recarregar(); marcar(para); } catch (e) { erro(e); } }
 async function criar(d: string, past: boolean) {
-  if (!d) return aviso('Abra primeiro uma pasta.'); const n = await pergunta(past ? 'Nova pasta' : 'Novo ficheiro', `Nome, dentro de ${app.rel(d) === d ? base(d) : app.rel(d)}`, '', 'Criar'); if (!n) return;
+  if (!d) return aviso('Abra primeiro uma pasta.'); const n = await pergunta(past ? 'Nova pasta' : 'Novo ficheiro', `Nome, dentro de ${app.rel(d) === d ? base(d) : app.rel(d)}`, '', 'Criar'); if (!n || !nomeServe(n)) return;
   const p = junto(d, n); try { await api('/api/fs/criar', { Caminho: p, Pasta: past }); if (d !== app.projeto) abertas.add(d); await recarregar(); marcar(p); if (!past) abrir(p); } catch (e) { erro(e); }
 }
-async function renomear(p: string) { const n = await pergunta('Mudar o nome', 'Novo nome', base(p), 'Mudar'); if (n && n !== base(p)) mover(p, junto(pasta(p), n)); }
+async function renomear(p: string) { const n = await pergunta('Mudar o nome', 'Novo nome', base(p), 'Mudar'); if (n && n !== base(p) && nomeServe(n)) mover(p, junto(pasta(p), n)); }
 async function apagar(p: string) {
   if (!(await confirma('Mover para o lixo', `“${base(p)}” vai para o lixo do sistema. Pode recuperá-lo a partir daí.`, 'Mover para o lixo'))) return;
   try { await api('/api/fs/lixo', { Caminho: p }); await moveu(p, null); await recarregar(); } catch (e) { erro(e); }
 }
 ouvir('disco', (l: string[]) => { const ds = new Set(l.map(pasta).filter(d => d === app.projeto || abertas.has(d))); if (ds.size) Promise.all([...ds].map(carregar)).then(desenhar); });
-ouvir('estadoGit', desenhar); ouvir('icones', desenhar);
+ouvir('criado', recarregar); ouvir('estadoGit', desenhar); ouvir('icones', desenhar);
 let ultimo = ''; grupos.aoMudar.push(() => { const c = grupos.atual?.ativa?.ficheiro || ''; if (c && c !== ultimo) { ultimo = c; revelar(); } else if (!c) ultimo = ''; });

@@ -5,16 +5,20 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -22,8 +26,17 @@ import (
 var (
 	token         string
 	portaServidor int
-	projetoAtual  string
+	projetoAberto atomic.Pointer[string]
 )
+
+// Vários pedidos leem o projeto ao mesmo tempo que outro o muda.
+func projetoAtual() string {
+	if p := projetoAberto.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+func porProjeto(c string) { projetoAberto.Store(&c) }
 
 func responder(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -98,7 +111,7 @@ func iniciarServidor(porta int, projeto string) (string, error) {
 	b := make([]byte, 24)
 	rand.Read(b)
 	token = hex.EncodeToString(b)
-	projetoAtual = projeto
+	porProjeto(projeto)
 
 	m := http.NewServeMux()
 	api := func(p string, h http.HandlerFunc) { m.HandleFunc(p, protegido(h)) }
@@ -125,8 +138,8 @@ func iniciarServidor(porta int, projeto string) (string, error) {
 		json.NewDecoder(r.Body).Decode(&q)
 		if q.Reabrir {
 			args := []string{programa()}
-			if projetoAtual != "" {
-				args = append(args, projetoAtual)
+			if p := projetoAtual(); p != "" {
+				args = append(args, p)
 			}
 			if err := lancar(filepath.Dir(dataDir), args...); err != nil {
 				falhar(w, 500, err.Error())
@@ -158,6 +171,9 @@ func iniciarServidor(porta int, projeto string) (string, error) {
 	api("/api/fs/indice", apiIndice)
 	api("/api/fs/existe", apiExiste)
 	api("/api/fs/procurar", apiProcurar)
+	api("/api/fs/datas", apiDatas)
+	api("/api/rascunho", apiRascunho)
+	api("/api/rascunhos", apiRascunhos)
 	api("/api/correr", apiCorrer)
 	api("/api/node", apiNode)
 	api("/api/node/fixar", apiNodeFixar)
@@ -195,6 +211,11 @@ func iniciarServidor(porta int, projeto string) (string, error) {
 			return
 		}
 		w.Header().Set("Cache-Control", "max-age=3600")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		// Uma página de uma extensão não pode correr scripts com acesso à API. O leitor de PDF é a exceção: só funciona assim.
+		if !strings.HasPrefix(path.Clean("/"+r.PathValue("caminho")), "/tomoki1207.pdf/") {
+			w.Header().Set("Content-Security-Policy", semScripts)
+		}
 		servirDentro(w, r, filepath.Join(dataDir, "extensoes"), r.PathValue("caminho"))
 	})
 	m.HandleFunc("/r/{t}/ficheiro", func(w http.ResponseWriter, r *http.Request) {
@@ -203,7 +224,7 @@ func iniciarServidor(porta int, projeto string) (string, error) {
 			return
 		}
 		// Impede que um SVG ou HTML do projeto corra scripts com acesso à API.
-		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:")
+		w.Header().Set("Content-Security-Policy", semScripts)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
 		http.ServeFile(w, r, nativo(r.URL.Query().Get("c")))
@@ -260,14 +281,39 @@ func servirDentro(w http.ResponseWriter, r *http.Request, raiz, rel string) {
 
 var defMu sync.Mutex
 
-func ficheiroDef() string { return filepath.Join(dataDir, "definicoes.json") }
+const semScripts = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+
+func ficheiroDef() string    { return filepath.Join(dataDir, "definicoes.json") }
+func ficheiroDefAnt() string { return filepath.Join(dataDir, "definicoes.anterior.json") }
+
+var errDefEstragadas = errors.New("o ficheiro das definições está estragado")
+
+func lerDefDe(c string) (map[string]any, []byte, error) {
+	b, err := os.ReadFile(c)
+	if err != nil {
+		return nil, nil, err
+	}
+	var d map[string]any
+	if json.Unmarshal(b, &d) != nil || d == nil {
+		return nil, b, errDefEstragadas
+	}
+	return d, b, nil
+}
+
+// lerDef devolve as definições; se o ficheiro estiver estragado, valem as da última cópia boa.
 func lerDef() map[string]any {
-	d := map[string]any{}
-	if b, err := os.ReadFile(ficheiroDef()); err == nil {
-		json.Unmarshal(b, &d)
+	d, _, err := lerDefDe(ficheiroDef())
+	if err == errDefEstragadas {
+		d, _, _ = lerDefDe(ficheiroDefAnt())
+	}
+	if d == nil {
+		d = map[string]any{}
 	}
 	return d
 }
+
+var defRecuperadas atomic.Pointer[string] // onde ficou o ficheiro estragado, para o dizer na interface
+
 func gravarDef(muda func(map[string]any)) error {
 	defMu.Lock()
 	defer defMu.Unlock()
@@ -276,21 +322,50 @@ func gravarDef(muda func(map[string]any)) error {
 		defer t.Close()
 		trancar(t)
 	}
-	d := lerDef()
+	d, antes, err := lerDefDe(ficheiroDef())
+	switch {
+	case err == nil:
+		// Uma cópia de vez em quando chega: serve só para o caso de o ficheiro se estragar.
+		if st, e := os.Stat(ficheiroDefAnt()); e != nil || time.Since(st.ModTime()) > 10*time.Minute {
+			gravarAtomico(ficheiroDefAnt(), antes, 0o644)
+		}
+	case err == errDefEstragadas:
+		guardado := filepath.Join(dataDir, "definicoes.estragado-"+time.Now().Format("20060102-150405")+".json")
+		if e := os.WriteFile(guardado, antes, 0o644); e != nil {
+			return fmt.Errorf("%w e não consegui guardar uma cópia: %v", err, e)
+		}
+		guardado = limpo(guardado)
+		defRecuperadas.Store(&guardado)
+		d = lerDef()
+	case errors.Is(err, os.ErrNotExist):
+		d = map[string]any{}
+	default: // sem o conseguir ler, gravar por cima apagava tudo
+		return err
+	}
 	muda(d)
-	b, _ := json.MarshalIndent(d, "", "  ")
+	b, err := json.MarshalIndent(d, "", "  ")
+	if err != nil {
+		return err
+	}
 	return gravarAtomico(ficheiroDef(), b, 0o644)
 }
 func apiEstado(w http.ResponseWriter, r *http.Request) {
+	if _, _, err := lerDefDe(ficheiroDef()); err == errDefEstragadas {
+		gravarDef(func(map[string]any) {}) // guarda o estragado à parte e repõe a última cópia boa
+	}
 	defMu.Lock()
 	d := lerDef()
 	defMu.Unlock()
+	recuperadas := ""
+	if p := defRecuperadas.Swap(nil); p != nil {
+		recuperadas = *p
+	}
 	// Primeira vez num computador fraco: começa sem os extras visuais. Ligam-se nas Definições.
 	if t := lerRAM().Total; len(d) == 0 && baseInst != "" && (runtime.NumCPU() <= 2 || (t > 0 && t < 6000)) {
 		gravarDef(func(x map[string]any) { x["minimapa"], x["lentes"], x["animais"] = false, false, false })
 		d = lerDef()
 	}
-	responder(w, map[string]any{"projeto": projetoAtual, "casa": casa(), "so": runtime.GOOS, "definicoes": d, "janela": comJanela, "appDir": ferrDir, "dados": dataDir, "versao": versao, "atualiza": baseInst != "" && enderecoAtual != "", "php": temPHP(), "teto": tetoNode()})
+	responder(w, map[string]any{"projeto": projetoAtual(), "recuperadas": recuperadas, "casa": casa(), "so": runtime.GOOS, "definicoes": d, "janela": comJanela, "appDir": ferrDir, "dados": dataDir, "versao": versao, "atualiza": baseInst != "" && enderecoAtual != "", "php": temPHP(), "teto": tetoNode()})
 }
 func apiDefinicoes(w http.ResponseWriter, r *http.Request) {
 	var q map[string]any
@@ -313,13 +388,14 @@ func apiProjeto(w http.ResponseWriter, r *http.Request) {
 		falhar(w, 404, "pasta não encontrada")
 		return
 	}
-	projetoAtual = limpo(q.Caminho)
+	novo := limpo(q.Caminho)
+	porProjeto(novo)
 	registarJanela()
 	terminar(w, gravarDef(func(d map[string]any) {
-		rec := []any{projetoAtual}
+		rec := []any{novo}
 		if l, ok := d["recentes"].([]any); ok {
 			for _, x := range l {
-				if x != projetoAtual && len(rec) < 12 {
+				if x != novo && len(rec) < 12 {
 					rec = append(rec, x)
 				}
 			}

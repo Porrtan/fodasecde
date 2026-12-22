@@ -12,7 +12,7 @@ const ancora = (t: string) => t.toLowerCase().trim().replace(/[^\p{L}\p{N}\s_-]/
 
 export async function verMarkdown(c: string, aoLado = true) {
   const id = 'md:' + c, ja = grupos.achar(id); if (ja) { ja.g.ativar(ja.a); return; }
-  const folha = h('div.md-folha', { tabindex: 0 }); let vivo = true;
+  const folha = h('div.md-folha', { tabindex: 0 }); let vivo = true; const surdos: (() => void)[] = [];
   const texto = async () => { const a = editores().find(x => x.caminho === c); return a ? a.view.state.doc.toString() : (await api('/api/fs/ler' + qs({ c }))).texto || ''; };
   const pinta = async () => {
     const t = await texto().catch(() => null); if (t == null || !vivo) return; const y = folha.scrollTop, e = paraHtml(t.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, ''));
@@ -26,6 +26,6 @@ export async function verMarkdown(c: string, aoLado = true) {
     else if (/^(https?|mailto):/i.test(u)) api('/api/abrir', { URL: u }).catch(() => {});
     else if (!/^[a-z]+:/i.test(u)) { const f = fica(c, decodeURI(u.replace(/[?#].*/, ''))); eMarkdown(f) ? verMarkdown(f, false) : abrir(f); }
   });
-  await tenta(pinta); grupos.abrir(id, () => ({ id, titulo: base(c) + ' (leitura)', dica: c, icone: 'book-open', el: folha, foco: () => folha.focus(), fechar: () => { vivo = false; } }), aoLado);
-  const depois = espera(200, pinta); ouvir('cursor', a => { if (vivo && a?.caminho === c && a.view.state.doc !== ultimo) { ultimo = a.view.state.doc; depois(); } }); ouvir('disco', (l: string[]) => { if (vivo && l.includes(c)) depois(); }); let ultimo: any = null;
+  await tenta(pinta); grupos.abrir(id, () => ({ id, titulo: base(c) + ' (leitura)', dica: c, icone: 'book-open', el: folha, foco: () => folha.focus(), fechar: () => { vivo = false; surdos.forEach(f => f()); } }), aoLado);
+  const depois = espera(200, pinta); surdos.push(ouvir('cursor', a => { if (vivo && a?.caminho === c && a.view.state.doc !== ultimo) { ultimo = a.view.state.doc; depois(); } }), ouvir('disco', (l: string[]) => { if (vivo && l.includes(c)) depois(); })); if (!vivo) surdos.forEach(f => f()); let ultimo: any = null;
 }

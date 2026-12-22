@@ -1,4 +1,4 @@
-import { h, btIcone, icone, menu, app, espera } from './util';
+import { h, aviso, btIcone, icone, menu, app, espera } from './util';
 import { iconeFicheiro } from './tema';
 
 export interface Aba {
@@ -44,19 +44,23 @@ export class Grupo {
       return e;
     }));
   }
+  /** Pergunta o que fazer ao que está por guardar, sem fechar nada. */
+  async podeFechar(a: Aba): Promise<boolean> {
+    if (!a.suja) return true;
+    this.ativar(a); const r = await perguntaGuardar(a.titulo);
+    return r !== null && (r !== 'guardar' || !!(await a.guardar?.()));
+  }
   async fechar(a: Aba, forcar = false): Promise<boolean> {
-    if (a.suja && !forcar) {
-      this.ativar(a);
-      const r = await perguntaGuardar(a.titulo);
-      if (r === null || (r === 'guardar' && !(await a.guardar?.()))) return false;
-    }
+    if (!forcar && !(await this.podeFechar(a))) return false;
+    if (!this.abas.includes(a)) return true; // outro pedido já o fechou enquanto se perguntava
     this.tirar(a); a.fechar?.(); return true;
   }
-  tirar(a: Aba) {
+  /** Ao mudar de grupo não se arruma a meio: o grupo de destino ainda está vazio e desaparecia com o separador. */
+  tirar(a: Aba, arruma = true) {
     const i = this.abas.indexOf(a); if (i < 0) return;
     this.abas.splice(i, 1); this.hist = this.hist.filter(x => x !== a); a.el.remove();
     if (this.ativa === a) { a.esconder?.(); this.ativa = null; const s = this.hist[0] || this.abas[Math.min(i, this.abas.length - 1)]; if (s) this.ativar(s, false); }
-    this.desenhar(); grupos.arrumar();
+    this.desenhar(); if (arruma) grupos.arrumar();
   }
   async fecharVarias(l: Aba[]) { for (const a of l) if (!(await this.fechar(a))) return false; return true; }
 }
@@ -65,7 +69,8 @@ export const copiar = (t: string) => navigator.clipboard.writeText(t).catch(() =
 import { dialogo } from './util';
 const perguntaGuardar = (n: string) => dialogo<string>(`Guardar as alterações em “${n}”?`, h('p', 'Se não guardar, as alterações perdem-se.'), [['Não guardar', () => 'deitar'], ['Guardar', () => 'guardar', 'primario']]);
 function mover(a: Aba, de: Grupo, para: Grupo, i = para.abas.length) {
-  de.tirar(a); para.juntar(a); para.abas.splice(para.abas.indexOf(a), 1); para.abas.splice(i, 0, a); para.desenhar(); grupos.arrumar();
+  if (de === para) { de.abas.splice(de.abas.indexOf(a), 1); de.abas.splice(i, 0, a); de.desenhar(); return grupos.mudou(); }
+  de.tirar(a, false); para.juntar(a); para.abas.splice(para.abas.indexOf(a), 1); para.abas.splice(i, 0, a); para.desenhar(); grupos.arrumar();
 }
 /** Divisória arrastável; devolve a posição em píxeis. */
 export function divisoria(dir: 'h' | 'v', mexe: (d: number, ini: number) => void, ini: () => number, fim?: () => void) {
@@ -102,7 +107,7 @@ export const grupos = {
     }
     return this.lista[1];
   },
-  paraOLado(a: Aba, g: Grupo) { const o = g === this.lista[1] ? this.lista[0] : this.segundo(); mover(a, g, o); },
+  paraOLado(a: Aba, g: Grupo) { if (this.lista.length < 2 && g.abas.length < 2) return void aviso('Abra outro ficheiro para os ver lado a lado.'); const o = g === this.lista[1] ? this.lista[0] : this.segundo(); mover(a, g, o); },
   arrumar() {
     if (this.lista.length === 2 && this.lista.some(g => !g.abas.length)) {
       const fica = this.lista.find(g => g.abas.length) || this.lista[0]; this.lista = [fica]; fica.el.style.flex = ''; this.el.replaceChildren(fica.el); this.atual = fica; this.enfeitar();

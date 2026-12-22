@@ -65,13 +65,14 @@ export function espera<T extends any[]>(ms: number, f: (...a: T) => void) {
 }
 
 // ---------- estado partilhado ----------
+let avisado = 0;
 export const app = {
   projeto: '', casa: '', def: {} as Record<string, any>,
   /** O que o servidor diz desta instalação: versao, atualiza, php, teto, dados. */
   inst: {} as Record<string, any>,
   /** Nome guardado do projeto ou, à falta dele, o da pasta. */
   nome: (c = app.projeto): string => (app.def.projetos || []).find((p: any) => p.caminho === c)?.nome || base(c),
-  async guarda(k: string, v: any) { app.def[k] = v; await api('/api/definicoes', { [k]: v }).catch(() => {}); },
+  async guarda(k: string, v: any) { app.def[k] = v; await api('/api/definicoes', { [k]: v }).catch(e => { if (Date.now() - avisado > 30000) { avisado = Date.now(); aviso('Não consegui guardar as definições: ' + e.message, 'erro'); } }); },
   rel: (p: string) => { p = deSistema(p); return p.startsWith(app.projeto + '/') ? p.slice(app.projeto.length + 1) : legivel(p); },
 };
 export const emWindows = () => app.inst.so === 'windows';
@@ -80,7 +81,8 @@ export const deSistema = (p: string) => { if (!emWindows()) return p; p = p.repl
 export const legivel = (p: string) => p.startsWith(app.casa + '/') || p === app.casa ? '~' + p.slice(app.casa.length) : p.replace(/^\/([a-z]):/, (_, d) => d.toUpperCase() + ':');
 type Ouvinte = (d?: any) => void;
 const ouvintes: Record<string, Ouvinte[]> = {};
-export const ouvir = (n: string, f: Ouvinte) => { (ouvintes[n] ||= []).push(f); };
+/** Devolve a função que deixa de ouvir: quem ouve de dentro de um separador tem de a chamar ao fechar. */
+export const ouvir = (n: string, f: Ouvinte) => { (ouvintes[n] ||= []).push(f); return () => { ouvintes[n] = ouvintes[n].filter(x => x !== f); }; };
 export const emitir = (n: string, d?: any) => ouvintes[n]?.forEach(f => f(d));
 
 // ---------- avisos, menus, diálogos ----------

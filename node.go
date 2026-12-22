@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -156,6 +157,47 @@ func raizNode(dir string) string {
 	return ""
 }
 
+// Nomes das versões LTS do Node. O “*” é a mais recente.
+var ltsNode = map[string]string{"argon": "4", "boron": "6", "carbon": "8", "dubnium": "10", "erbium": "12", "fermium": "14", "gallium": "16", "hydrogen": "18", "iron": "20", "jod": "22", "krypton": "24", "*": "24"}
+
+// especNode traduz o que se escreve num .nvmrc ou no alias por omissão do nvm (“lts/*”, “lts/jod”, “node”, “v20”)
+// para um intervalo de versões. Os alias podem apontar uns para os outros.
+func especNode(n string, alias func(string) string) string {
+	for range 8 {
+		n = strings.TrimSpace(n)
+		if n == "node" || n == "stable" || n == "latest" {
+			return "*"
+		}
+		nome, lts := strings.CutPrefix(strings.ToLower(n), "lts/")
+		if v := ltsNode[nome]; lts && v != "" && nome != "*" {
+			return v
+		}
+		if n == "" || strings.Contains(n, "..") || primeiroNumero.FindStringIndex(n) != nil && !lts {
+			break
+		}
+		v := alias(n)
+		if v == "" || v == n {
+			if lts && ltsNode[nome] != "" {
+				return ltsNode[nome]
+			}
+			break
+		}
+		n = v
+	}
+	return strings.TrimPrefix(n, "v")
+}
+
+// nodeAInstalar escolhe a LTS mais recente que serve; se nenhuma servir, a versão escrita no pedido.
+func nodeAInstalar(c *semver.Constraints, pedido string) string {
+	for m := 24; m >= 4; m -= 2 {
+		if c.Check(semver.New(uint64(m), 999, 999, "", "")) {
+			return strconv.Itoa(m)
+		}
+	}
+	l := strings.Split(pedido, "||")
+	return primeiroNumero.FindString(l[len(l)-1])
+}
+
 func detetarNode(dir string) infoNode {
 	i := infoNode{Pasta: filepath.ToSlash(dir), Problemas: []problema{}, Instaladas: []string{}, Scripts: map[string]string{}, Satisfeita: true}
 	vs := versoesNode()
@@ -180,7 +222,7 @@ func detetarNode(dir string) infoNode {
 		b, _ := os.ReadFile(filepath.Join(pastaNvm(), "alias", n))
 		return strings.TrimSpace(string(b))
 	}
-	omissao := escolher(strings.TrimPrefix(omissaoNvm(alias), "v"))
+	omissao := escolher(especNode(omissaoNvm(alias), alias))
 	if omissao == nil && len(vs) > 0 {
 		omissao = vs[0]
 	}
@@ -196,14 +238,10 @@ func detetarNode(dir string) infoNode {
 		for _, f := range []string{".nvmrc", ".node-version"} {
 			if b, err := os.ReadFile(filepath.Join(raiz, f)); err == nil {
 				linha := strings.TrimSpace(strings.SplitN(string(b), "\n", 2)[0])
-				spec := strings.TrimPrefix(linha, "v")
-				if strings.HasPrefix(linha, "lts/") {
-					spec = strings.TrimPrefix(alias(linha), "v")
-				} else if linha == "node" || linha == "stable" {
-					spec = "*"
-				}
+				linha, _, _ = strings.Cut(linha, "#")
+				spec := especNode(linha, alias)
 				if spec == "" {
-					spec = linha
+					continue
 				}
 				i.Exigida, i.Origem, i.Fixada = spec, f, true
 				break
@@ -254,10 +292,7 @@ func detetarNode(dir string) infoNode {
 				usada = v
 			} else {
 				i.Satisfeita = false
-				i.Instalar = primeiroNumero.FindString(i.Exigida)
-				if strings.HasPrefix(strings.TrimSpace(i.Exigida), ">") && !strings.Contains(i.Exigida, "=") {
-					i.Instalar = "--lts"
-				}
+				i.Instalar = nodeAInstalar(c, i.Exigida)
 				i.Problemas = append(i.Problemas, problema{"Este projeto precisa do Node " + i.Exigida + ", que não está instalado.", "instalar"})
 			}
 		}

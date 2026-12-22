@@ -48,7 +48,7 @@ function previa(tipo: 'web' | 'movel', url: string) {
       if (!movel) return; const fs = [...palco.querySelectorAll('figure')] as HTMLElement[]; if (!fs.length) return; const H = palco.clientHeight - 84, W = palco.clientWidth - 40; if (H < 50) return;
       for (const f of fs) { const w = +f.dataset.w! + 24, a = +f.dataset.a! + 24, k = Math.min(1, Math.max(.35, Math.min(H / a, W / w))), c = f.firstElementChild as HTMLElement; c.style.transform = `scale(${k})`; f.style.width = w * k + 'px'; c.style.marginBottom = a * (k - 1) + 'px'; }
     }
-    new ResizeObserver(escala).observe(palco);
+    const mede = new ResizeObserver(escala); mede.observe(palco);
     function aparelhos(e: MouseEvent) {
       const muda = (n: string) => { sel = sel.includes(n) ? sel.filter(x => x !== n) : [...sel, n]; if (!sel.length) sel = [n]; app.guarda('aparelhos', sel); monta(); };
       menuDe(e, [...APARELHOS.map(([n]) => ({ t: n, ativo: sel.includes(n), f: () => muda(n) })), ...sel.filter(n => /^\d+x/.test(n)).map(n => ({ t: n, ativo: true, f: () => muda(n) })), '-', { t: 'Outro tamanho…', i: 'plus', f: async () => { const v = await (await import('./util')).pergunta('Outro tamanho', 'Largura x altura, em píxeis', '390x844', 'Juntar'); if (v && /^\d{3,4}x\d{3,4}$/.test(v)) muda(v); else if (v) aviso('Use o formato 390x844.', 'erro'); } }]);
@@ -62,9 +62,9 @@ function previa(tipo: 'web' | 'movel', url: string) {
       if (e.data.fodasecode === 'abrir' && typeof e.data.url === 'string') { try { const u = new URL(e.data.url); if (/^(localhost|127\.0\.0\.1|.*\.localhost)$/.test(u.hostname)) ir(u.href); else if (/^https?:$/.test(u.protocol)) api('/api/abrir', { URL: u.href }).catch(() => {}); } catch { } }
       if (e.data.fodasecode === 'consola') { linhas.push({ n: ['warn', 'error', 'info'].includes(e.data.nivel) ? e.data.nivel : 'log', t: String(e.data.texto) }); if (linhas.length > 300) linhas.shift(); if (e.data.nivel === 'error') erros++; verCons(); }
     };
-    addEventListener('message', msg); let vivo = true, tr: any; ouvir('gravado', () => { if (vivo && atual && app.def.autoRecarga !== false) { clearTimeout(tr); tr = setTimeout(recarrega, 250); } });
+    addEventListener('message', msg); let vivo = true, tr: any; const surdo = ouvir('gravado', () => { if (vivo && atual && app.def.autoRecarga !== false) { clearTimeout(tr); tr = setTimeout(recarrega, 250); } });
     vivas.set(tipo, ir); url ? ir(url) : inicio();
-    return { id: tipo, titulo: movel ? 'Telemóvel' : 'Pré-visualização', icone: movel ? 'smartphone' : 'globe', el, mostrar: escala, fechar: () => { vivo = false; clearTimeout(espSaida); removeEventListener('message', msg); vivas.delete(tipo); palco.replaceChildren(); } };
+    return { id: tipo, titulo: movel ? 'Telemóvel' : 'Pré-visualização', icone: movel ? 'smartphone' : 'globe', el, mostrar: escala, fechar: () => { vivo = false; surdo(); mede.disconnect(); clearTimeout(tr); clearTimeout(espSaida); removeEventListener('message', msg); vivas.delete(tipo); palco.replaceChildren(); } };
   }, !!grupos.atual?.ativa?.ficheiro);
 }
 ouvir('site', (u: string) => abrirWeb(u));

@@ -78,7 +78,7 @@ async function porTexto(w: string, caminho: string): Promise<{ l: Sitio[]; t: st
   const pas = w.split('-').map(x => x[0]?.toUpperCase() + x.slice(1)).join('');
   const re = [`\\b(?:function\\*?|class|interface|trait|enum|type|const|let|var|def|func|fn|struct|mixin)\\s+&?${W}\\b`, `^\\s*${MOD}${W}\\s*\\([^;]*\\)\\s*(?::[^;{]+)?\\{\\s*$`, `^\\s*\\$?${W}\\s*(?:=|:)\\s*(?:async\\s*)?(?:function\\b|\\([^)]*\\)\\s*=>)`, `^\\s*(?:function\\s+)?${W}\\s*\\(\\)\\s*\\{`, `^func\\s+\\([^)]*\\)\\s*${W}\\b`, ...(html ? [`selector:\\s*['"][^'"]*\\b${W}\\b`, `^\\s*name:\\s*['"]${W}['"]`] : []), ...(/\.(s?css|less|html)$/.test(caminho) ? [`^\\s*(?:\\$|--|@mixin\\s+)${escapa(w.replace(/^(\$|--)/, ''))}\\b\\s*[:({]`] : [])].join('|');
   const r = await api('/api/fs/procurar' + qs({ c: app.projeto, q: re, regex: 1, maiusculas: 1 })).catch(() => ({ res: [] }));
-  let res = r.res.map((o: any) => ({ c: junto(app.projeto, o.f), l: o.l, t: o.t.trim().slice(0, 90) })).filter((o: any) => !/\.(md|txt|lock|min\.js|map)$/.test(o.c));
+  const vistas = new Set<string>(); let res = r.res.filter((o: any) => { const k = o.f + ':' + o.l; return !vistas.has(k) && vistas.add(k); }).map((o: any) => ({ c: junto(app.projeto, o.f), l: o.l, t: o.t.trim().slice(0, 90) })).filter((o: any) => !/\.(md|txt|lock|min\.js|map)$/.test(o.c));
   if (html && !res.length) res = (await api('/api/fs/existe', { L: [], Raiz: app.projeto, Sufixos: [pas + '.vue', w + '.vue'] }).catch(() => [])).map((c: string) => ({ c, t: '' }));
   // Primeiro o mesmo ficheiro, depois os mais próximos.
   const perto = (c: string) => { if (c === caminho) return 999; const a = c.split('/'), b = caminho.split('/'); let i = 0; while (a[i] === b[i]) i++; return i; };

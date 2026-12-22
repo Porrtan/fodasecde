@@ -9,7 +9,7 @@ export type Operacao = '' | 'merge' | 'rebase' | 'cherry-pick' | 'revert';
 interface E { raiz: string; ramo: string; solto: boolean; upstream: string; frente: number; atras: number; prep: F[]; mud: F[]; conf: F[]; cabeca: string; op: Operacao; aRebasear: string; ficheiros: Map<string, string>; pastas: Set<string>; ignorado: (p: string) => boolean }
 const nada = (): E => ({ raiz: '', ramo: '', solto: false, upstream: '', frente: 0, atras: 0, prep: [], mud: [], conf: [], cabeca: '', op: '', aRebasear: '', ficheiros: new Map(), pastas: new Set(), ignorado: () => false });
 export let estadoGit = nada();
-export let repos: string[] = []; export let repo = ''; let ign: string[] = [], dirGit = '';
+export let repos: string[] = []; export let repo = ''; let ign: string[] = [], dirGit = '', dirComum = '';
 export const refs = { ramos: [] as Ramo[], tags: [] as { n: string; t: number }[], stashes: [] as Stash[], remotos: [] as { n: string; url: string }[] }; let refsAnt = '';
 
 /** Os últimos comandos, para "Mostrar registo do git". */
@@ -19,7 +19,7 @@ export async function git(args: string[], stdin = '') { const r = await correr('
 const tentaGit = (args: string[]) => correr('git', args, repo).then(r => r.cod ? '' : r.out).catch(() => '');
 
 export async function iniciar() {
-  estadoGit = nada(); repos = []; repo = ''; dirGit = ''; if (!app.projeto) return void emitir('estadoGit');
+  estadoGit = nada(); repos = []; repo = ''; dirGit = dirComum = ''; if (!app.projeto) return void emitir('estadoGit');
   const topo = async (d: string) => { const r = await correr('git', ['rev-parse', '--show-toplevel'], d).catch(() => null); return r && !r.cod ? r.out.trim() : ''; };
   const r = await topo(app.projeto); if (r && r !== app.casa) repos.push(r);
   else {
@@ -28,11 +28,11 @@ export async function iniciar() {
   }
   const g = app.def['repo:' + app.projeto]; repo = repos.includes(g) ? g : repos[0] || ''; await atualizar(true);
 }
-export function mudarRepo(r: string) { repo = r; dirGit = ''; app.guarda('repo:' + app.projeto, r); return atualizar(true).then(() => emitir('git')); }
+export function mudarRepo(r: string) { repo = r; dirGit = dirComum = ''; app.guarda('repo:' + app.projeto, r); return atualizar(true).then(() => emitir('git')); }
 export async function criarRepo() { const r = await correr('git', ['init'], app.projeto); r.cod ? aviso(r.err, 'erro') : await iniciar(); }
 
 async function operacao(): Promise<Operacao> {
-  if (!dirGit) dirGit = (await tentaGit(['rev-parse', '--absolute-git-dir'])).trim(); if (!dirGit) return '';
+  if (!dirGit) { const r = repo, [d = '', m = ''] = linhas(await tentaGit(['rev-parse', '--absolute-git-dir', '--git-common-dir'])); if (r !== repo) return ''; dirGit = d.trim(); dirComum = /^(\/|[A-Za-z]:)/.test(m) ? m.trim() : dirGit; if (dirGit) emitir('pastas'); } if (!dirGit) return '';
   const n = new Set((await api('/api/fs/listar' + qs({ c: dirGit })).catch(() => [])).map((e: any) => e.nome));
   return n.has('rebase-merge') || n.has('rebase-apply') ? 'rebase' : n.has('MERGE_HEAD') ? 'merge' : n.has('CHERRY_PICK_HEAD') ? 'cherry-pick' : n.has('REVERT_HEAD') ? 'revert' : '';
 }
@@ -132,13 +132,15 @@ export const saltar = () => faz([estadoGit.op, '--skip']);
 export const mensagemPronta = async () => dirGit ? ((await api('/api/fs/ler' + qs({ c: junto(dirGit, 'MERGE_MSG') })).catch(() => ({}))).texto || '').replace(/^#.*\n?/gm, '').trim() as string : '';
 
 // ---------- alterações ----------
-export const preparar = (l: F[]) => faz(['add', '-A', '--', ...l.map(f => f.c)]);
-export const retirar = (l: F[]) => estadoGit.cabeca === '(initial)' ? faz(['rm', '--cached', '-r', '-q', '--', ...l.map(f => f.c)]) : faz(['reset', '-q', 'HEAD', '--', ...l.flatMap(f => f.de ? [f.c, f.de] : [f.c])]);
+// A lista segue pela entrada do comando: com milhares de ficheiros não cabe nos argumentos.
+const PORLISTA = ['--pathspec-from-file=-', '--pathspec-file-nul'], lista = (l: string[]) => l.map(c => ':(literal)' + c).join('\0');
+export const preparar = (l: F[]) => faz(['add', '-A', ...PORLISTA], '', lista(l.map(f => f.c)));
+export const retirar = (l: F[]) => estadoGit.cabeca === '(initial)' ? faz(['rm', '--cached', '-r', '-q', ...PORLISTA], '', lista(l.map(f => f.c))) : faz(['reset', '-q', ...PORLISTA, 'HEAD'], '', lista(l.flatMap(f => f.de ? [f.c, f.de] : [f.c])));
 export async function descartar(l: F[]) {
   const n = l.length; if (!n) return aviso('Não há alterações para descartar.');
   if (!(await confirma('Descartar alterações', n === 1 ? `As alterações por preparar em “${l[0].c}” ${l[0].x === '?' ? 'vão para o lixo' : 'perdem-se. Não é possível recuperá-las'}.` : `Descartar as alterações de ${n} ficheiros? As modificações perdem-se; os ficheiros novos vão para o lixo.`, 'Descartar'))) return;
   for (const f of l.filter(f => f.x === '?')) await tenta(() => api('/api/fs/lixo', { Caminho: junto(repo, f.c) }));
-  const m = l.filter(f => f.x !== '?').map(f => f.c); if (m.length) await faz(['restore', '--worktree', '--', ...m]); else await atualizar(); emitir('disco', l.map(f => junto(repo, f.c)));
+  const m = l.filter(f => f.x !== '?').map(f => f.c); if (m.length) await faz(['restore', '--worktree', ...PORLISTA], '', lista(m)); else await atualizar(); emitir('disco', l.map(f => junto(repo, f.c)));
 }
 export async function ignorar(c: string) { const g = junto(repo, '.gitignore'); const r = await api('/api/fs/ler' + qs({ c: g })).catch(() => ({ texto: '' })); await tenta(() => api('/api/fs/gravar', { Caminho: g, Texto: r.texto + (r.texto && !r.texto.endsWith('\n') ? '\n' : '') + '/' + c + '\n' })); atualizar(true); }
 export const ladoConflito = async (f: F, l: '--ours' | '--theirs') => { await faz([['checkout', l, '--', f.c], ['add', '--', f.c]]); };
@@ -240,5 +242,6 @@ export function menuGit(c: { commit: (m: any) => void; porPastas: boolean; alter
 
 const depois = espera(400, () => atualizar());
 ouvir('gravado', depois); ouvir('disco', depois);
-export const pastaGit = () => repo ? [junto(repo, '.git'), junto(repo, '.git/refs/heads')] : [];
+/** Numa worktree, o HEAD e o índice estão à parte e os ramos ficam na pasta .git principal. */
+export const pastaGit = () => repo ? [dirGit || junto(repo, '.git'), junto(dirComum || junto(repo, '.git'), 'refs/heads')] : [];
 export const temRepo = () => !!repo;

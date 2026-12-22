@@ -17,10 +17,10 @@ export function mostrar(v = painel.hidden) {
 }
 new ResizeObserver(() => { if (ativo && !painel.hidden && corpo.clientHeight > 20) ativo.fit.fit(); }).observe(corpo);
 function desenhar() {
-  abas.replaceChildren(...lista.map(x => h('div.t-aba' + (x === ativo ? '.on' : ''), { onclick: () => ativar(x), onauxclick: () => fechar(x) }, x.fim === undefined ? icone('terminal', 13) : icone(x.fim ? 'circle-alert' : 'check', 13), h('span', x.titulo), h('button.fx', { 'aria-label': 'Fechar terminal', onclick: (e: Event) => { e.stopPropagation(); fechar(x); } }, icone('x', 12)))));
+  abas.replaceChildren(...lista.map(x => h('div.t-aba' + (x === ativo ? '.on' : ''), { onclick: () => ativar(x), onauxclick: (e: MouseEvent) => { if (e.button === 1) fechar(x); } }, x.fim === undefined ? icone('terminal', 13) : icone(x.fim ? 'circle-alert' : 'check', 13), h('span', x.titulo), h('button.fx', { 'aria-label': 'Fechar terminal', onclick: (e: Event) => { e.stopPropagation(); fechar(x); } }, icone('x', 12)))));
 }
 function ativar(x: T) { ativo = x; for (const y of lista) y.el.hidden = y !== x; desenhar(); requestAnimationFrame(() => { x.fit.fit(); x.t.focus(); }); }
-function fechar(x: T) { x.s.close(); x.t.dispose(); x.el.remove(); lista = lista.filter(y => y !== x); if (ativo === x) { ativo = null; if (lista.length) ativar(lista[lista.length - 1]); else mostrar(false); } desenhar(); }
+function fechar(x: T) { if (!lista.includes(x)) return; x.s.close(); x.t.dispose(); x.el.remove(); lista = lista.filter(y => y !== x); if (ativo === x) { ativo = null; if (lista.length) ativar(lista[lista.length - 1]); else mostrar(false); } desenhar(); }
 export function novo(o: { cmd?: string; titulo?: string; cwd?: string; aoFim?: (c: number) => void; fechaOk?: boolean } = {}) {
   painel.hidden = divTerm.hidden = false;
   const cwd = o.cwd || app.projeto || app.casa;

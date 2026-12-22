@@ -7,14 +7,17 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 )
 
 // O que é próprio do Linux. O equivalente para Windows está em sistema_windows.go.
@@ -50,7 +53,9 @@ func lancar(dir string, args ...string) error {
 	return err
 }
 
-func grupoProprio(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
+// Uma sessão própria é também um grupo próprio. Sem terminal, um pedido de palavra-passe falha logo em vez de ficar parado.
+func grupoProprio(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
+func grupoVivo(pid int) bool     { return syscall.Kill(-pid, 0) == nil }
 func terminarGrupo(pid int, ja bool) {
 	if ja {
 		syscall.Kill(-pid, syscall.SIGKILL)
@@ -89,10 +94,30 @@ func (t *terminal) Fechar() {
 	filhosMu.Lock()
 	vivo := filhos[t.Pid()]
 	filhosMu.Unlock()
+	frente := t.grupoDaFrente()
 	if vivo {
-		syscall.Kill(-t.Pid(), syscall.SIGHUP)
+		terminarDeVez(t.Pid())
+	}
+	// O que está a correr numa shell tem o seu próprio grupo. O que foi lançado com nohup é para continuar.
+	if frente > 0 && frente != t.Pid() && !comNohup(frente) {
+		terminarDeVez(frente)
 	}
 	t.File.Close()
+}
+func (t *terminal) grupoDaFrente() (n int) {
+	r, err := t.File.SyscallConn()
+	if err != nil {
+		return 0
+	}
+	r.Control(func(fd uintptr) { n, _ = unix.IoctlGetInt(int(fd), unix.TIOCGPGRP) })
+	return n
+}
+func comNohup(pid int) bool {
+	b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+	_, v, _ := strings.Cut(string(b), "SigIgn:")
+	v, _, _ = strings.Cut(v, "\n")
+	m, _ := strconv.ParseUint(strings.TrimSpace(v), 16, 64)
+	return m&(1<<(syscall.SIGHUP-1)) != 0 && m&(1<<(syscall.SIGTERM-1)) == 0
 }
 
 func trancar(f *os.File) { syscall.Flock(int(f.Fd()), syscall.LOCK_EX) }
@@ -106,10 +131,56 @@ func donoDe(st fs.FileInfo) (uid, gid int, porCima bool) {
 	return int(s.Uid), int(s.Gid), s.Nlink > 1 || int(s.Uid) != os.Getuid()
 }
 func paraLixo(c string) error {
+	if _, err := exec.LookPath("gio"); err != nil {
+		return lixoProprio(c)
+	}
 	if out, err := exec.Command("gio", "trash", "--", c).CombinedOutput(); err != nil {
 		return errors.New("não foi possível mover para o lixo: " + strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// lixoProprio segue a norma do freedesktop, para os sistemas sem o programa gio.
+func lixoProprio(c string) error {
+	c, err := filepath.Abs(c)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(c); err != nil {
+		return err
+	}
+	base := os.Getenv("XDG_DATA_HOME")
+	if base == "" {
+		base = filepath.Join(casa(), ".local", "share")
+	}
+	fs, info := filepath.Join(base, "Trash", "files"), filepath.Join(base, "Trash", "info")
+	if err := errors.Join(os.MkdirAll(fs, 0o700), os.MkdirAll(info, 0o700)); err != nil {
+		return err
+	}
+	for i := 1; ; i++ {
+		n := filepath.Base(c)
+		if i > 1 {
+			n = fmt.Sprintf("%s.%d", n, i)
+		}
+		f, err := os.OpenFile(filepath.Join(info, n+".trashinfo"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if errors.Is(err, os.ErrExist) && i < 10000 {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(f, "[Trash Info]\nPath=%s\nDeletionDate=%s\n", (&url.URL{Path: c}).EscapedPath(), time.Now().Format("2006-01-02T15:04:05"))
+		f.Close()
+		if _, err := os.Lstat(filepath.Join(fs, n)); err == nil {
+			os.Remove(f.Name())
+			continue
+		}
+		if err = os.Rename(c, filepath.Join(fs, n)); err != nil {
+			os.Remove(f.Name())
+			return errors.New("não foi possível mover para o lixo (instale o programa gio, do pacote glib2): " + err.Error())
+		}
+		return nil
+	}
 }
 func abrirFora(u string) error {
 	cmd := exec.Command("xdg-open", u)

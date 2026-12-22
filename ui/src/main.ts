@@ -4,7 +4,7 @@ import '@fontsource-variable/jetbrains-mono/index.css';
 import '@xterm/xterm/css/xterm.css';
 import './main.css';
 import logo from './logo.svg';
-import { api, app, aviso, base, btIcone, bytes, confirma, dialogo, emitir, espera, h, icone, ouvir, qs, ws, type Item, menu, menuDe, pasta } from './util';
+import { api, app, aviso, base, btIcone, bytes, confirma, dialogo, emitir, espera, h, icone, legivel, ouvir, qs, ws, type Item, menu, menuDe, pasta } from './util';
 import { grupos, divisoria, gravaLarg } from './grupos';
 import { carregarCatalogo, temas, usarTema, atual, EMBUTIDOS } from './tema';
 import * as Ed from './editor';
@@ -84,17 +84,26 @@ function vigiar() {
   if (ev && ev.readyState <= 1) return envia(); ev = ws('/ws/eventos'); ev.onopen = envia; ev.onmessage = e => emitir('disco', JSON.parse(e.data)); ev.onclose = () => { ev = null; setTimeout(vigiar, 2000); };
 }
 ouvir('pastas', espera(100, vigiar)); grupos.aoMudar.push(espera(300, vigiar));
-const guardaAbas = espera(800, () => { if (app.projeto) app.guarda('abas:' + app.projeto, Ed.editores().filter(a => !a.previa).map(a => a.caminho).slice(0, 15)); });
+// Enquanto se abre ou troca de projeto, a lista está incompleta e não se guarda.
+let aTrocar = true; const gravaAbas = () => app.projeto ? app.guarda('abas:' + app.projeto, Ed.editores().filter(a => !a.previa && !a.novo).map(a => a.caminho).slice(0, 15)) : null;
+const guardaAbas = espera(800, () => { if (!aTrocar) gravaAbas(); });
 export async function abrirProjeto(c: string) {
-  for (const g of [...grupos.lista]) if (!(await g.fecharVarias([...g.abas]))) return;
-  if (Term.temTrabalho() && app.projeto && !(await confirma('Mudar de projeto', 'Os terminais abertos e o que estiver a correr neles são fechados.', 'Mudar'))) return;
-  try { await api('/api/projeto', { Caminho: c }); } catch (e: any) { return aviso(e.message, 'erro'); }
-  Term.fecharTerminais(); desligarTodos(); app.projeto = c; app.def = { ...(await api('/api/estado')).definicoes, __dir: app.def.__dir }; await arrancaProjeto();
+  if (aTrocar) return; aTrocar = true;
+  // Só depois de tudo confirmado é que se fecha alguma coisa: cancelar a meio deixa tudo como estava.
+  try {
+    try { await api('/api/fs/listar' + qs({ c })); } catch (e: any) { return aviso(`Não consegui abrir ${legivel(c)}: ${e.message}`, 'erro'); }
+    const corre = [Term.temTrabalho() ? 'Os terminais abertos e o que estiver a correr neles são fechados.' : '', Cl.aTrabalhar() ? 'O Claude está a meio de uma resposta, que é interrompida.' : ''].filter(Boolean).join(' ');
+    if (corre && app.projeto && !(await confirma('Mudar de projeto', corre, 'Mudar'))) return;
+    for (const g of [...grupos.lista]) for (const a of [...g.abas]) if (!(await g.podeFechar(a))) return;
+    await gravaAbas(); try { await api('/api/projeto', { Caminho: c }); } catch (e: any) { return aviso(e.message, 'erro'); }
+    for (const g of [...grupos.lista]) for (const a of [...g.abas]) await g.fechar(a, true);
+    Term.fecharTerminais(); desligarTodos(); app.projeto = c; app.def = { ...(await api('/api/estado')).definicoes, __dir: app.def.__dir }; await arrancaProjeto();
+  } finally { aTrocar = false; }
 }
 const titulo = () => { api('/api/janela', { Titulo: app.projeto ? `${app.nome()} · FodaSeCode` : 'FodaSeCode' }); document.title = app.projeto ? app.nome() : 'FodaSeCode'; pintaInicio(); };
 async function arrancaProjeto() {
   titulo(); Cl.iniciar();
-  await Promise.all([Ex.iniciar(), Git.iniciar()]); Pn.detetar(); vigiar(); const abas = app.def['abas:' + app.projeto] || []; for (const f of abas) await Ed.abrir(f, { focar: false });
+  await Promise.all([Ex.iniciar(), Git.iniciar()]); Pn.detetar(); vigiar(); const abas = app.def['abas:' + app.projeto] || []; for (const f of abas) await Ed.abrir(f, { focar: false }); await Ed.reporRascunhos();
   grupos.arrumar(); Pj.aoAbrir();
 }
 const pedirPasta = () => escolherPasta('Abrir pasta', abrirProjeto);
@@ -107,7 +116,7 @@ const COM: [string, string, string, () => void][] = [
   ['Ver ficheiros', 'Ctrl+Shift+E', 'files', () => verLado('ficheiros')], ['Procurar nos ficheiros', 'Ctrl+Shift+F', 'search', () => verLado('procurar')], ['Git: ver alterações', 'Ctrl+Shift+G', 'git-branch', () => verLado('git')], ['Git: gráfico de commits', 'Ctrl+Alt+G', 'git-graph', () => abrirGrafico()], ['Git: histórico deste ficheiro', '', 'history', () => { const a = Ed.editorAtivo(); a && Git.estadoGit.raiz ? abrirGrafico(a.caminho.slice(Git.estadoGit.raiz.length + 1)) : aviso('Abra um ficheiro do repositório.'); }], ['Git: quem escreveu esta linha', 'Ctrl+Alt+B', 'user', () => { const a = Ed.editorAtivo(); a ? blameDaLinha(a.view) : aviso('Abra um ficheiro.'); }], ['Git: mudar de ramo', '', 'git-branch', () => Git.ramos()], ['Git: criar ramo', '', 'git-branch-plus', () => Git.criarRamo()], ['Git: guardar em stash', '', 'archive', () => Git.stash()], ['Git: sincronizar', '', 'refresh-cw', () => Git.sincronizar()], ['Git: receber', '', 'arrow-down', () => Git.receber()], ['Git: enviar', '', 'arrow-up', () => Git.enviar()],
   ['Mostrar ou esconder o minimapa', '', 'map', () => { app.guarda('minimapa', app.def.minimapa === false); emitir('extras'); }], ['Mostrar ou esconder o git blame', '', 'user', () => { app.guarda('blame', app.def.blame === false); emitir('extras'); }], ['Voltar ao sítio anterior', 'Alt+←', 'arrow-left', voltar], ['Avançar', 'Alt+→', 'arrow-right', avancar],
   ['Docker', 'Ctrl+Shift+D', 'container', abrirDocker], ['Ver sites em localhost', 'Ctrl+Shift+L', 'globe', () => abrirWeb()], ['Ver em telemóvel', 'Ctrl+Shift+M', 'smartphone', () => abrirMovel()], ['Node, frameworks e scripts', '', 'package', () => verLado('projeto')],
-  ['Mudar de tema', 'Ctrl+Alt+T', 'palette', mudarTema], ['Temas e extensões', '', 'palette', () => verLado('temas')], ['Claude Code', 'Ctrl+Shift+A', 'sparkles', () => Cl.mostrar()], ['Claude: conversas anteriores', 'Ctrl+P', 'history', () => Cl.sessoes()], ['Claude: nova conversa', '', 'plus', () => { Cl.nova(); Cl.mostrar(true); }],
+  ['Mudar de tema', 'Ctrl+Alt+T', 'palette', mudarTema], ['Temas e extensões', '', 'palette', () => verLado('temas')], ['Claude Code', 'Ctrl+Shift+A', 'sparkles', () => Cl.mostrar()], ['Claude: conversas anteriores', 'Ctrl+P', 'history', () => Cl.sessoes()], ['Claude: nova conversa', '', 'plus', () => { Cl.pedirNova(); Cl.mostrar(true); }],
   ['Terminal', 'Ctrl+J', 'terminal', () => Term.mostrar()], ['Novo terminal', 'Ctrl+Alt+J', 'plus', () => Term.novo()], ['Mostrar ou esconder a barra lateral', 'Ctrl+B', 'panel-bottom', () => lado.hidden ? verLado(vista) : verLado(vista, true)], ['Definições', 'Ctrl+,', 'settings', definicoes],
   ['Aumentar a letra', 'Ctrl++', 'plus', () => letra(1)], ['Diminuir a letra', 'Ctrl+-', 'minus', () => letra(-1)], ['Fechar separador', 'Ctrl+W', 'x', () => { const g = grupos.atual; if (g?.ativa) g.fechar(g.ativa); }], ['Atalhos de teclado', '', 'info', atalhos], ['Procurar atualizações do FodaSeCode', '', 'refresh-cw', () => verVersao(true)],
 ];
@@ -135,11 +144,11 @@ addEventListener('keydown', e => {
   if ((e.target as Element).closest?.('.t-ecra') && !e.shiftKey && !e.altKey && !['j', '`', 'ç'].includes(e.key.toLowerCase())) return; e.preventDefault(); e.stopPropagation(); f();
 }, true);
 addEventListener('contextmenu', e => { if (!(e.target as Element).closest('input,textarea,.cm-content,.t-ecra')) e.preventDefault(); });
-addEventListener('focus', () => { Git.temRepo() && Git.atualizar(); Ed.editores().forEach(a => (a as any).recarregar()); });
-(window as any).fodasecodeFechar = async (reabrir = false) => { const s = Ed.editores().filter(a => a.suja); if (s.length) { const r = await dialogo<string>('Guardar antes de sair?', h('p', s.length === 1 ? `“${s[0].titulo}” tem alterações por guardar.` : `${s.length} ficheiros têm alterações por guardar.`), [['Sair sem guardar', () => 'sair'], ['Guardar e sair', () => 'guardar', 'primario']]); if (!r) return; if (r === 'guardar') for (const a of s) if (!(await a.guardar!())) return; } await api('/api/sair', { Reabrir: reabrir === true }); };
+addEventListener('focus', () => { Git.temRepo() && Git.atualizar(); Ed.verDatas(); });
+(window as any).fodasecodeFechar = async (reabrir = false) => { const s = Ed.editores().filter(a => a.suja); if (s.length) { const r = await dialogo<string>('Guardar antes de sair?', h('p', s.length === 1 ? `“${s[0].titulo}” tem alterações por guardar.` : `${s.length} ficheiros têm alterações por guardar.`), [['Sair sem guardar', () => 'sair'], ['Guardar e sair', () => 'guardar', 'primario']]); if (!r) return; if (r === 'guardar') { for (const a of s) if (!(await a.guardar!())) return; } else await Promise.all(s.map(a => a.semRascunho(true))); } if (!aTrocar) await gravaAbas(); await api('/api/sair', { Reabrir: reabrir === true }); };
 
 // ---------- arranque ----------
-ouvir('estadoGit', () => { pintaTrilha(); pintaEstado(); }); ouvir('cursor', pintaEstado); ouvir('ram', () => { pintaEstado(); medir(); }); ouvir('ortografia', pintaEstado); ouvir('layout', pintaTrilha); ouvir('claudeFim', () => { Git.temRepo() && Git.atualizar(); Ex.recarregar(); });
+ouvir('estadoGit', () => { pintaTrilha(); pintaEstado(); }); let aPintar = 0; ouvir('cursor', () => { aPintar ||= requestAnimationFrame(() => { aPintar = 0; pintaEstado(); }); }); ouvir('ram', () => { pintaEstado(); medir(); }); ouvir('ortografia', pintaEstado); ouvir('layout', pintaTrilha); ouvir('claudeFim', () => { Git.temRepo() && Git.atualizar(); Ex.recarregar(); });
 ouvir('detetado', () => { Ex.cab.replaceChildren(...Pn.fws.slice(0, 8).map((f: any) => h('button', { title: f.nome, onclick: () => verLado('projeto') }, Pn.iconeFw(f, 16), h('span', f.nome)))); pintaEstado(); }); ouvir('gravado', (c: string) => { if (/(package\.json|\.nvmrc|composer\.json|requirements\.txt)$/.test(c)) Pn.detetar(); }); ouvir('icones', () => { Bichos.iniciar(); grupos.lista.forEach(g => g.desenhar()); });
 grupos.aoMudar.push(() => { divCl.hidden = Cl.el.hidden; pintaTrilha(); pintaEstado(); guardaAbas(); }); ouvir('layout', () => { divCl.hidden = Cl.el.hidden; });
 (async () => {
@@ -148,5 +157,5 @@ grupos.aoMudar.push(() => { divCl.hidden = Cl.el.hidden; pintaTrilha(); pintaEst
   await carregarCatalogo(); if (/^Lume /.test(app.def.tema || '')) await app.guarda('tema', app.def.tema.replace('Lume', 'FodaSeCode')); /* nome antigo do editor */ await usarTema(app.def.tema || 'FodaSeCode Escuro', false).catch(() => usarTema('FodaSeCode Escuro', false)); aplicaLetra();
   lado.style.width = (app.def.largLado || 262) + 'px'; Cl.el.style.width = (app.def.largClaude || 380) + 'px'; Term.painel.style.height = (app.def.altTerminal || 250) + 'px'; Cl.el.hidden = divCl.hidden = !app.def.claudeAberto;
   grupos.iniciar(); document.body.append(h('div.app', trilha, lado, divLado, h('main', grupos.el, Term.divTerm, Term.painel), divCl, Cl.el), estado); if (app.def.lado === '') lado.hidden = divLado.hidden = true; else verLado(LADOS[app.def.lado] ? app.def.lado : 'ficheiros');
-  Bichos.iniciar(); await arrancaProjeto(); medir(); setInterval(medir, 10000); setInterval(() => Git.autoFetch(), 180000); vigiarVersao();
+  Bichos.iniciar(); try { await arrancaProjeto(); } finally { aTrocar = false; } if (e.recuperadas) aviso(`O ficheiro das definições estava estragado. Usei a última cópia boa e guardei o estragado em ${legivel(e.recuperadas)}.`, 'erro', [['Está bem', () => {}]]); medir(); setInterval(medir, 10000); setInterval(() => Git.autoFetch(), 180000); vigiarVersao();
 })().catch(e => { document.body.append(h('pre', { style: { padding: '24px', color: '#ddd' } }, 'O FodaSeCode não conseguiu arrancar.\n' + (e?.stack || e))); });

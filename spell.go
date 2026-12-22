@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // Em Linux é o Hunspell do sistema; em Windows, o verificador de hunspell.go. Os dicionários são os mesmos.
@@ -70,8 +71,9 @@ func apiSugestoes(w http.ResponseWriter, r *http.Request) {
 	defer ortMu.Unlock()
 	carregarDics()
 	out := []string{}
-	if ortPT != nil {
-		for _, s := range ortPT.sugerir(r.URL.Query().Get("p")) {
+	// Numa palavra enorme há milhares de trocas a experimentar e nenhuma ajuda.
+	if p := r.URL.Query().Get("p"); ortPT != nil && utf8.RuneCountInString(p) <= 40 {
+		for _, s := range ortPT.sugerir(p) {
 			if len(out) < 6 {
 				out = append(out, s)
 			}

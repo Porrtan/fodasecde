@@ -108,7 +108,25 @@ func buscarPequeno(ctx context.Context, nome string) ([]byte, error) {
 }
 
 // Só vale um manifesto assinado com a chave de quem publica: quem controlar o sítio não consegue enviar outro programa.
-func lerManifesto(ctx context.Context) (*manifesto, error) {
+func lerManifesto(ctx context.Context) (m *manifesto, err error) {
+	// O manifesto e a assinatura são dois ficheiros: a meio de uma publicação podem não ser do mesmo par.
+	for i := 0; i < 3; i++ {
+		if m, err = lerManifestoUmaVez(ctx); err != errAssinatura {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(esperaManifesto):
+		}
+	}
+	return
+}
+
+var esperaManifesto = 2 * time.Second
+var errAssinatura = errors.New("a assinatura da atualização não é válida e não foi instalada. Se acabou de sair uma versão, tente daqui a uns minutos")
+
+func lerManifestoUmaVez(ctx context.Context) (*manifesto, error) {
 	if baseInst == "" || enderecoAtual == "" {
 		return nil, errors.New("esta cópia não tem atualizações automáticas")
 	}
@@ -123,7 +141,7 @@ func lerManifesto(ctx context.Context) (*manifesto, error) {
 	ch, _ := base64.StdEncoding.DecodeString(chavePublica)
 	as, _ := base64.StdEncoding.DecodeString(strings.TrimSpace(string(s)))
 	if len(ch) != ed25519.PublicKeySize || !ed25519.Verify(ch, b, as) {
-		return nil, errors.New("a assinatura da atualização não é válida; não foi instalada")
+		return nil, errAssinatura
 	}
 	var m manifesto
 	if err := json.Unmarshal(b, &m); err != nil {
@@ -284,9 +302,18 @@ func apiAtualizar(w http.ResponseWriter, r *http.Request) {
 		falhar(w, 405, "use POST")
 		return
 	}
+	if baseInst == "" {
+		falhar(w, 400, "esta cópia não tem atualizações automáticas")
+		return
+	}
 	atualMu.Lock()
 	defer atualMu.Unlock()
+	defer trancarInst()()
 	m, err := lerManifesto(r.Context())
+	if err == nil && versaoAtiva() == m.Versao { // a outra janela já a instalou
+		terminar(w, nil)
+		return
+	}
 	if err == nil && !maisNova(m.Versao, versao) {
 		err = errors.New("já tem a versão mais recente")
 	}
@@ -318,10 +345,25 @@ func pastaPHP() string {
 }
 func temPHP() bool        { return existeF(filepath.Join(pastaPHP(), "lib", "intelephense.js")) }
 func nodeInterno() string { return filepath.Join(ferrDir, ".tools", "node", "bin", "node"+exeSuf) }
+
+// trancarInst impede duas janelas (dois processos) de instalarem ao mesmo tempo. Devolve o que o solta.
+func trancarInst() func() {
+	t, err := os.OpenFile(filepath.Join(baseInst, ".trinco-atualizar"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return func() {}
+	}
+	trancar(t)
+	return func() { t.Close() }
+}
 func apiPHP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "POST" && !temPHP() && baseInst != "" {
 		atualMu.Lock()
 		defer atualMu.Unlock()
+		defer trancarInst()()
+		if temPHP() { // instalado pela outra janela enquanto se esperava
+			responder(w, map[string]any{"instalado": true})
+			return
+		}
 		dir := filepath.Join(baseInst, "extra", "php")
 		os.MkdirAll(dir, 0o755)
 		ctx, parar := context.WithTimeout(r.Context(), 10*time.Minute)

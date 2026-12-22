@@ -254,7 +254,7 @@ func pastaJanelas() string { return juntar(dataDir, "janelas") }
 func registarJanela() {
 	if comJanela {
 		os.MkdirAll(pastaJanelas(), 0o755)
-		os.WriteFile(juntar(pastaJanelas(), strconv.Itoa(os.Getpid())), []byte(projetoAtual), 0o644)
+		os.WriteFile(juntar(pastaJanelas(), strconv.Itoa(os.Getpid())), []byte(projetoAtual()), 0o644)
 	}
 }
 func esquecerJanela() { os.Remove(juntar(pastaJanelas(), strconv.Itoa(os.Getpid()))) }

@@ -44,6 +44,7 @@ function pausar(r: any, fechou: boolean) {
 export function retomar() { clearInterval(relogio); avisoRam?.remove(); avisoRam = null; if (!ramPausada) return; ramPausada = false; emitir('ram'); lerRam(true).then(religarTodos); }
 export function religarTodos() { for (const k of new Set(Object.values(IDS).map(x => x[0]))) { delete quedas[k]; emitir('lspCaiu', k); } }
 
+const NOMES: Record<string, string> = { ts: 'TypeScript', ts7: 'TypeScript', php: 'PHP', py: 'Python' };
 interface Cli { c: LSPClient; s: WebSocket; t?: any; k: string; cfg: Map<string, { v: number; texto: string }>; antigo: boolean; ver: Set<() => void> }
 const clientes = new Map<string, Promise<Cli | null>>(), quedas: Record<string, number> = {};
 /** Sem ficheiros abertos durante um minuto, o servidor é desligado e a memória volta ao sistema. */
@@ -67,7 +68,9 @@ async function ligar(k: string, caminho: string, eu: () => boolean): Promise<Cli
   try { await new Promise<void>((ok, mau) => { s.onopen = () => ok(); s.onerror = mau; }); } catch { return null; }
   const hs = new Set<(v: string) => void>();
   // Se o servidor cair a meio, os ficheiros abertos voltam a ligar-se (até três vezes).
-  s.onclose = async () => { if (!eu()) return; clientes.delete(k); const r = await lerRam(); if (r?.pausa) return pausar(r, true); if ((quedas[k] = (quedas[k] || 0) + 1) <= 3) setTimeout(() => emitir('lspCaiu', k.slice(0, 2) === 'ts' ? 'ts' : k), 1500); };
+  s.onclose = async () => { if (!eu()) return; clientes.delete(k); const r = await lerRam(); if (r?.pausa) return pausar(r, true); if (Date.now() - ligado > 90000) quedas[k] = 0; const outra = () => emitir('lspCaiu', k.slice(0, 2) === 'ts' ? 'ts' : k);
+    if ((quedas[k] = (quedas[k] || 0) + 1) <= 3) setTimeout(outra, 1500); else aviso(`O servidor de sugestões (${NOMES[k] || k}) foi abaixo várias vezes seguidas e ficou desligado.`, 'erro', [['Ligar de novo', () => { delete quedas[k]; outra(); }], ['Deixar assim', () => {}]]); };
+  const ligado = Date.now();
   const responder = (i: any, result: any) => s.send(JSON.stringify({ jsonrpc: '2.0', id: i, result }));
   s.onmessage = e => {
     const m = JSON.parse(e.data);

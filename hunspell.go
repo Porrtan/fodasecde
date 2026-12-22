@@ -224,21 +224,30 @@ func numero(p string) bool {
 	}
 	return !sep
 }
-func (d *dicio) certa(p string) bool {
+func (d *dicio) certaParte(p string) bool {
 	p = strings.TrimRight(p, ".")
-	if p == "" || numero(p) || d.certaSo(p) {
+	return p == "" || numero(p) || d.certaSo(p)
+}
+func (d *dicio) certa(p string) bool {
+	if len(p) > 176 { // o mesmo limite do Hunspell
+		return false
+	}
+	if d.certaParte(p) {
 		return true
 	}
-	// Como no Hunspell, uma palavra com hífen vale se cada parte valer.
-	if q := strings.TrimSuffix(strings.TrimPrefix(p, "-"), "-"); q != p && q != "" {
-		return d.certa(q)
+	// Como no Hunspell, uma palavra com hífen vale se cada parte valer. Uma parte pode ter hífenes (“guarda-chuva”).
+	ps := strings.Split(p, "-")
+	if len(ps) < 2 {
+		return false
 	}
-	for i := 1; i < len(p)-1; i++ {
-		if p[i] == '-' && d.certa(p[:i]) && d.certa(p[i+1:]) {
-			return true
+	vale := make([]bool, len(ps)+1) // vale[i]: as primeiras i partes estão certas
+	vale[0] = true
+	for i := 1; i <= len(ps); i++ {
+		for j := 0; j < i && !vale[i]; j++ {
+			vale[i] = vale[j] && d.certaParte(strings.Trim(strings.Join(ps[j:i], "-"), "-"))
 		}
 	}
-	return false
+	return vale[len(ps)]
 }
 func (d *dicio) juntar(p string) { d.pal[p] += "\x00" }
 func (d *dicio) sugerir(p string) (out []string) {

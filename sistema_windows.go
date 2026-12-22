@@ -56,6 +56,7 @@ func lancar(dir string, args ...string) error {
 	return err
 }
 func grupoProprio(*exec.Cmd) {}
+func grupoVivo(int) bool     { return false } // terminarGrupo já obriga a sair
 func terminarGrupo(pid int, _ bool) {
 	// Termina o processo e os que ele abriu.
 	filho := map[int][]int{}

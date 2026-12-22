@@ -11,13 +11,13 @@ echo "FodaSeCode $V"
 G=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}' || true)
 [ -n "$G" ] && [ "$(printf '2.34\n%s\n' "$G" | sort -V | head -1)" = 2.34 ] || mau "este sistema é demasiado antigo (precisa de Ubuntu 22.04, Debian 12, Fedora 36 ou mais recente)."
 L=$({ ldconfig -p || /sbin/ldconfig -p; } 2>/dev/null || true)
-if ! grep -q 'libwebkit2gtk-4\.1\.so\.0' <<< "$L" || ! grep -q 'libgtk-3\.so\.0' <<< "$L"; then
-  if command -v apt-get >/dev/null; then C="sudo apt-get install -y libwebkit2gtk-4.1-0 libgtk-3-0"
-  elif command -v dnf >/dev/null; then C="sudo dnf install -y webkit2gtk4.1 gtk3"
-  elif command -v pacman >/dev/null; then C="sudo pacman -S --needed --noconfirm webkit2gtk-4.1 gtk3"
-  elif command -v zypper >/dev/null; then C="sudo zypper install -y libwebkit2gtk-4_1-0 libgtk-3-0"
-  else mau "falta a biblioteca WebKitGTK 4.1. Instale-a e volte a correr este ficheiro."; fi
-  echo; echo "Falta a biblioteca que desenha a janela (WebKitGTK 4.1). Instala-se com:"; echo "  $C"
+if ! grep -q 'libwebkit2gtk-4\.1\.so\.0' <<< "$L" || ! grep -q 'libgtk-3\.so\.0' <<< "$L" || ! grep -q 'libhunspell-1\.7\.so\.0' <<< "$L"; then
+  if command -v apt-get >/dev/null; then C="sudo apt-get install -y libwebkit2gtk-4.1-0 libgtk-3-0 libhunspell-1.7-0"
+  elif command -v dnf >/dev/null; then C="sudo dnf install -y webkit2gtk4.1 gtk3 hunspell"
+  elif command -v pacman >/dev/null; then C="sudo pacman -S --needed --noconfirm webkit2gtk-4.1 gtk3 hunspell"
+  elif command -v zypper >/dev/null; then C="sudo zypper install -y libwebkit2gtk-4_1-0 libgtk-3-0 libhunspell-1_7-0"
+  else mau "faltam as bibliotecas WebKitGTK 4.1, GTK 3 e Hunspell 1.7. Instale-as e volte a correr este ficheiro."; fi
+  echo; echo "Faltam bibliotecas do sistema (a janela usa o WebKitGTK 4.1 e o corretor o Hunspell 1.7). Instalam-se com:"; echo "  $C"
   pergunta "Correr este comando agora? O sistema pede-lhe a sua palavra-passe." || mau "corra o comando acima e volte a correr este ficheiro."
   $C || mau "o comando acima falhou."
 fi

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,15 +43,60 @@ func registar(pid int, vivo bool) {
 // Cada filho lidera o seu grupo de processos, por isso só terminamos o que lançámos.
 func terminarFilhos() {
 	filhosMu.Lock()
-	defer filhosMu.Unlock()
+	l := []int{}
 	for p := range filhos {
+		l = append(l, p)
+	}
+	filhosMu.Unlock()
+	for _, p := range l {
 		terminarGrupo(p, false)
 	}
+	// Quem não sair a bem em segundo e meio sai a mal.
+	for i := 0; i < 15 && slices.ContainsFunc(l, grupoVivo); i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	for _, p := range l {
+		if grupoVivo(p) {
+			terminarGrupo(p, true)
+		}
+	}
+}
+
+// terminarDeVez pede ao grupo que saia e, se ao fim de um momento ainda lá estiver, obriga-o.
+func terminarDeVez(pid int) {
+	terminarGrupo(pid, false)
+	go func() {
+		for i := 0; i < 15; i++ {
+			time.Sleep(200 * time.Millisecond)
+			if !grupoVivo(pid) {
+				return
+			}
+		}
+		terminarGrupo(pid, true)
+	}()
 }
 
 // ---------- comandos curtos (git, docker, npm) ----------
 
 var permitidos = map[string]bool{"git": true, "docker": true, "npm": true}
+
+const maxSaida = 64 << 20
+
+// saidaMax guarda a saída de um comando até ao limite; a partir daí, corta-o.
+type saidaMax struct {
+	b     bytes.Buffer // com nome: embebido, o io.Copy usava o ReadFrom dele e passava ao lado do limite
+	cheia bool
+	corta func()
+}
+
+func (s *saidaMax) Write(p []byte) (int, error) {
+	if s.b.Len()+len(p) > maxSaida {
+		s.cheia = true
+		s.corta()
+		return 0, errors.New("saída demasiado grande")
+	}
+	return s.b.Write(p)
+}
 
 func apiCorrer(w http.ResponseWriter, r *http.Request) {
 	var q struct {
@@ -72,9 +118,17 @@ func apiCorrer(w http.ResponseWriter, r *http.Request) {
 	if q.Stdin != "" {
 		cmd.Stdin = strings.NewReader(q.Stdin)
 	}
-	var so, se bytes.Buffer
+	so, se := saidaMax{corta: fim}, saidaMax{corta: fim}
 	cmd.Stdout, cmd.Stderr = &so, &se
+	// Ao cancelar, saem também os programas que o comando abriu (ssh, hooks).
+	grupoProprio(cmd)
+	cmd.Cancel = func() error { terminarDeVez(cmd.Process.Pid); return nil }
+	cmd.WaitDelay = 4 * time.Second
 	err := cmd.Run()
+	if so.cheia || se.cheia {
+		falhar(w, 413, fmt.Sprintf("o comando devolveu mais de %d MB e foi interrompido", maxSaida>>20))
+		return
+	}
 	cod := 0
 	if err != nil {
 		cod = -1
@@ -82,10 +136,10 @@ func apiCorrer(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &ee) {
 			cod = ee.ExitCode()
 		} else {
-			se.WriteString(err.Error())
+			se.b.WriteString(err.Error())
 		}
 	}
-	responderCru(w, map[string]any{"cod": cod, "out": saidaGit(strings.ToValidUTF8(so.String(), "\uFFFD"), q.Args), "err": strings.ToValidUTF8(se.String(), "\uFFFD")})
+	responderCru(w, map[string]any{"cod": cod, "out": saidaGit(strings.ToValidUTF8(so.b.String(), "\uFFFD"), q.Args), "err": strings.ToValidUTF8(se.b.String(), "\uFFFD")})
 }
 
 // ---------- terminal ----------
@@ -129,13 +183,24 @@ func wsTerm(w http.ResponseWriter, r *http.Request) {
 		c.Write(ctx, websocket.MessageText, []byte(fmt.Sprintf(`{"fim":%d}`, <-fim)))
 		c.Close(websocket.StatusNormalClosure, "")
 	}()
+	// Se o programa não ler o que se escreve, a escrita fica presa; à parte, não impede de fechar o terminal.
+	escrita := make(chan []byte, 4096)
+	defer close(escrita)
+	go func() {
+		for b := range escrita {
+			f.Write(b)
+		}
+	}()
 	for {
 		t, b, err := c.Read(ctx)
 		if err != nil {
 			break
 		}
 		if t == websocket.MessageBinary {
-			f.Write(b)
+			select {
+			case escrita <- b:
+			default:
+			}
 			continue
 		}
 		var m struct{ Cols, Rows uint16 }
@@ -177,7 +242,7 @@ func (l *limitado) Write(p []byte) (int, error) {
 }
 func matar(cmd *exec.Cmd) {
 	if cmd.Process != nil {
-		terminarGrupo(cmd.Process.Pid, false)
+		terminarDeVez(cmd.Process.Pid)
 	}
 }
 
@@ -360,6 +425,34 @@ func apiClaudeHistorico(w http.ResponseWriter, r *http.Request) {
 
 // ---------- servidores de linguagem ----------
 
+const maxLSP = 256 << 20
+
+// lerMensagemLSP lê uma mensagem; um tamanho sem sentido quer dizer que o servidor se perdeu, e desliga-se.
+func lerMensagemLSP(out *bufio.Reader) ([]byte, error) {
+	n := 0
+	for {
+		l, err := out.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		l = strings.TrimSpace(l)
+		if l == "" {
+			if n == 0 {
+				continue
+			}
+			break
+		}
+		if v, ok := strings.CutPrefix(strings.ToLower(l), "content-length:"); ok {
+			if n, err = strconv.Atoi(strings.TrimSpace(v)); err != nil || n < 0 || n > maxLSP {
+				return nil, fmt.Errorf("tamanho de mensagem inválido: %s", v)
+			}
+		}
+	}
+	b := make([]byte, n)
+	_, err := io.ReadFull(out, b)
+	return b, err
+}
+
 func wsLSP(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	mods := filepath.Join(ferrDir, "lsp", "node_modules")
@@ -409,22 +502,9 @@ func wsLSP(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer func() { marcarLSP(cmd, false); cmd.Wait(); registar(cmd.Process.Pid, false); c.CloseNow() }()
 		for {
-			n := 0
-			for {
-				l, err := out.ReadString('\n')
-				if err != nil {
-					return
-				}
-				l = strings.TrimSpace(l)
-				if l == "" {
-					break
-				}
-				if v, ok := strings.CutPrefix(strings.ToLower(l), "content-length:"); ok {
-					n, _ = strconv.Atoi(strings.TrimSpace(v))
-				}
-			}
-			b := make([]byte, n)
-			if _, err := io.ReadFull(out, b); err != nil {
+			b, err := lerMensagemLSP(out)
+			if err != nil {
+				matar(cmd)
 				return
 			}
 			if c.Write(ctx, websocket.MessageText, uriUI(b)) != nil {

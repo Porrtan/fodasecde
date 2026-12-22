@@ -39,8 +39,8 @@ func paraCima(dir, raiz string, nomes ...string) string {
 func formatar(caminho, texto, recuo string) (string, error) {
 	nome, dir := filepath.Base(caminho), filepath.Dir(caminho)
 	raiz := dir
-	if projetoAtual != "" && strings.HasPrefix(caminho, filepath.Clean(projetoAtual)+string(filepath.Separator)) {
-		raiz = filepath.Clean(projetoAtual)
+	if p := projetoAtual(); p != "" && strings.HasPrefix(caminho, filepath.Clean(p)+string(filepath.Separator)) {
+		raiz = filepath.Clean(p)
 	}
 	var prog string
 	var args []string

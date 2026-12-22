@@ -22,7 +22,7 @@ const curto = (id: string) => id.replace('sha256:', '').slice(0, 12), nomeC = (c
 
 export function abrirDocker() {
   grupos.abrir('docker', () => {
-    let sec = 'contentores', mostrada = '', vivo = true, visivel = false, ordem = app.def.dockerOrdem || 'grupo', filtro = '', rel: any;
+    let sec = 'contentores', mostrada = '', vivo = true, visivel = false, ordem = app.def.dockerOrdem || 'grupo', filtro = '', rel: any, chave: string | null = null, visto = 0;
     const corpo = h('div.d-corpo'), nav = h('nav.d-nav'), acoes = h('div.acoes'), f = h('input.campo', { placeholder: 'Filtrar', 'aria-label': 'Filtrar', oninput: (e: any) => { filtro = e.target.value.toLowerCase(); ver(); } });
     const el = h('div.docker', h('div.barra', nav, f, acoes), corpo);
     const navega = () => nav.replaceChildren(...SEC.map(([k, t, i]) => h('button' + (k === sec ? '.on' : ''), { onclick: () => { if (k !== sec) mostrada = ''; sec = k; navega(); ver(); } }, icone(i, 15), t)));
@@ -72,7 +72,7 @@ export function abrirDocker() {
     function compose(g: string, c: Ct, todos: Ct[]) {
       const L = c.Labels, dir = L['com.docker.compose.project.working_dir'], fs = (L['com.docker.compose.project.config_files'] || '').split(',').filter(Boolean), cmd = `docker compose -p ${aspas(g)} ${fs.map(f => '-f ' + aspas(f)).join(' ')}`; const vai = (x: string) => { novo({ cmd: `${cmd} ${x}`, cwd: dir, titulo: `${g}: ${x.split(' ')[0]}`, aoFim: ver }); };
       const on = todos.some(x => x.State === 'running');
-      return [on ? btIcone('square', 'Parar todos', () => age(() => Promise.all(todos.filter(x => x.State === 'running').map(x => eng(`containers/${x.Id}/stop`, 'POST'))))) : btIcone('play', 'Iniciar todos', () => age(() => Promise.all(todos.filter(x => x.State !== 'running').map(x => eng(`containers/${x.Id}/start`, 'POST'))))),
+      return [on ? btIcone('square', 'Parar todos', () => age(() => Promise.all(todos.filter(x => x.State === 'running').map(x => eng(`containers/${x.Id}/stop`, 'POST'))))) : btIcone('play', 'Iniciar todos', () => age(() => Promise.all(todos.filter(x => x.State !== 'running').map(x => eng(`containers/${x.Id}/${x.State === 'paused' ? 'unpause' : 'start'}`, 'POST'))))),
         btIcone('ellipsis', 'Ações do projeto', e => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); menu({ clientX: r.left, clientY: r.bottom + 4, stopPropagation: () => e.stopPropagation() }, [{ t: 'Criar e iniciar (up)', i: 'play', f: () => vai('up -d') }, { t: 'Reconstruir e iniciar', i: 'hammer', f: () => vai('up -d --build') }, { t: 'Reiniciar', i: 'rotate-cw', f: () => vai('restart') }, { t: 'Registos', i: 'scroll-text', f: () => vai('logs -f --tail 200') }, { t: 'Atualizar imagens (pull)', i: 'download', f: () => vai('pull') }, ...fs.map(f => ({ t: 'Abrir ' + base(f), i: 'file', f: () => { abrir(f); } })), '-', { t: 'Desmontar (down)…', i: 'trash-2', perigo: true, f: async () => { if (await confirma('Desmontar projeto', `Os contentores e redes de “${g}” são removidos. Os volumes mantêm-se.`, 'Desmontar')) vai('down'); } }]); })];
     }
     async function compor() {
@@ -99,7 +99,9 @@ export function abrirDocker() {
       for (const k of uso.keys()) if (!vis.has(k)) uso.delete(k);
       const T = corpo.querySelector('#d-total'); if (T) { T.textContent = bytes(tot); (corpo.querySelector('#d-barra') as HTMLElement).style.width = Math.max(.5, tot / ramMaq * 100) + '%'; corpo.querySelector('#d-sub')!.textContent = `${(tot / ramMaq * 100).toFixed(1).replace('.', ',')}% dos ${bytes(ramMaq)} da máquina, em ${r.contentores.length} contentores ligados`; }
       corpo.querySelectorAll('.g-ram').forEach(e => { const v = pg.get((e as HTMLElement).dataset.g!); e.textContent = v ? bytes(v) : 'parado'; });
-      if (r.contentores.length !== cts.filter(c => c.State === 'running' || c.State === 'paused').length) ver();
+      // Só relê a lista quando os ligados mudam, e no máximo de 10 em 10 segundos: um contentor sempre a reiniciar não pode prender a página.
+      const ch = r.contentores.map((u: any) => u.id).filter(Boolean).sort().join(), dif = chave === null ? r.contentores.some((u: any) => u.id && !cts.some(c => c.Id === u.id && c.State !== 'exited' && c.State !== 'created')) : ch !== chave;
+      if (chave === null || dif && Date.now() - visto > 10000) { chave = ch; if (dif) { visto = Date.now(); ver(); } }
     }
 
     // ----- imagens, volumes, redes, sistema -----
@@ -141,8 +143,8 @@ export function abrirDocker() {
         h('table.d-t', h('tbody', [['Imagens', bytes(d.LayersSize ?? d.ImageUsage?.TotalSize ?? 0), limpa('Limpar imagens', 'São eliminadas as imagens que nenhum contentor usa. Pode voltar a descarregá-las ou construí-las.', 'docker image prune -a -f')], ['Contentores parados', bytes(soma(d.Containers, (x: any) => x.SizeRw)), limpa('Limpar contentores', 'São eliminados todos os contentores parados, incluindo os de outros projetos. Os dados fora de volumes perdem-se.', 'docker container prune -f')], ['Volumes', bytes(soma(d.Volumes, (x: any) => x.UsageData?.Size)), h('span.mudo', 'remova um a um na aba Volumes')], ['Cache de construção', bytes(soma(d.BuildCache, (x: any) => x.Size)), limpa('Limpar cache', 'A próxima construção de imagens será mais lenta.', 'docker builder prune -f')]].map(l => h('tr', l.map((c, k) => h('td' + (k === 2 ? '.ac' : ''), c)))))),
         h('h3', 'Contextos'), h('table.d-t', h('tbody', ctx.map(c => h('tr', h('td', h('b', c.Name)), h('td.mudo', c.DockerEndpoint), h('td.ac', c.Current ? 'em uso' : h('button.bt', { onclick: async () => { const r = await correr('docker', ['context', 'use', c.Name], app.casa); r.cod ? aviso(r.err, 'erro') : aviso(`Contexto “${c.Name}” em uso. A mudança demora até 15 segundos.`); ver(); } }, 'Usar')))))), h('h3', 'Registos de imagens'), h('p', h('button.bt', { onclick: async () => { const r = await pergunta('Iniciar sessão num registo', 'Endereço (vazio é o Docker Hub; ex.: ghcr.io)', 'docker.io', 'Continuar'); if (r) novo({ cmd: `docker login ${aspas(r)}`, titulo: 'docker login' }); } }, 'Iniciar sessão…')));
     }
-    ouvir('verDocker', ver); navega();
-    return { id: 'docker', titulo: 'Docker', icone: 'container', el, mostrar: () => { visivel = true; ver(); clearInterval(rel); rel = setInterval(() => { if (!document.hidden) medir(); }, 2500); }, esconder: () => { visivel = false; clearInterval(rel); }, fechar: () => { vivo = false; clearInterval(rel); } };
+    const surdo = ouvir('docker', () => { if (visivel) ver(); }); navega();
+    return { id: 'docker', titulo: 'Docker', icone: 'container', el, mostrar: () => { visivel = true; ver(); clearInterval(rel); rel = setInterval(() => { if (!document.hidden) medir(); }, 2500); }, esconder: () => { visivel = false; clearInterval(rel); }, fechar: () => { vivo = false; clearInterval(rel); surdo(); } };
   });
 }
 const ESTADO: Record<string, string> = { running: 'Ligado', exited: 'Parado', paused: 'Em pausa', created: 'Criado', restarting: 'A reiniciar', dead: 'Com erro' };

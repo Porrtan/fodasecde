@@ -100,8 +100,8 @@ export function criarGrafico(op: { compacto?: boolean; fich?: string; todos: () 
   corpo.addEventListener('keydown', (ev: KeyboardEvent) => { if (!['ArrowDown', 'ArrowUp'].includes(ev.key) || (ev.target as Element).closest('.g-f')) return; const i = cs.findIndex(c => c.h === sel) + (ev.key === 'ArrowDown' ? 1 : -1); if (cs[i]) { const e = corpo.querySelector(`[data-h="${cs[i].h}"]`)!; detalhe(cs[i], e); e.scrollIntoView({ block: 'nearest' }); } ev.preventDefault(); });
   // Só lê o histórico quando está à vista; escondido, fica marcado como desatualizado.
   const ver = new IntersectionObserver(x => { if (x.some(y => y.isIntersecting) && velho) carregar(true); }); ver.observe(corpo);
-  const talvez = () => { if (vivo && marcaDe() !== visto) { velho = true; if (corpo.offsetParent) carregar(true); } }; ouvir('refsGit', talvez); ouvir('estadoGit', talvez);
-  return { corpo, carregar: () => carregar(true), irCabeca: () => { const e = corpo.querySelector('.gr-l.cabeca'); e ? e.scrollIntoView({ block: 'center' }) : aviso('O commit atual está mais abaixo no histórico.'); }, fechar: () => { vivo = false; ver.disconnect(); } };
+  const talvez = () => { if (vivo && marcaDe() !== visto) { velho = true; if (corpo.offsetParent) carregar(true); } }; const surdos = [ouvir('refsGit', talvez), ouvir('estadoGit', talvez)];
+  return { corpo, carregar: () => carregar(true), irCabeca: () => { const e = corpo.querySelector('.gr-l.cabeca'); e ? e.scrollIntoView({ block: 'center' }) : aviso('O commit atual está mais abaixo no histórico.'); }, fechar: () => { vivo = false; surdos.forEach(f => f()); ver.disconnect(); } };
 }
 
 export function abrirGrafico(fich = '') {

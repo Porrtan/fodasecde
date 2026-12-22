@@ -2,6 +2,8 @@ package main
 
 import (
 	"archive/zip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,6 +73,9 @@ func instaladas() []*extensao {
 	es, _ := os.ReadDir(pastaExt())
 	out := []*extensao{}
 	for _, e := range es {
+		if strings.HasPrefix(e.Name(), ".") { // a meio de instalar
+			continue
+		}
 		if x := lerExt(filepath.Join(pastaExt(), e.Name())); x != nil {
 			x.Instalada = true
 			out = append(out, x)
@@ -152,10 +157,16 @@ func colocar(tmp string) (*extensao, error) {
 		return nil, errors.New("identificador inválido")
 	}
 	fim := filepath.Join(pastaExt(), e.ID)
-	os.RemoveAll(fim)
+	velho := filepath.Join(pastaExt(), ".velho-"+e.ID)
+	os.RemoveAll(velho)
+	tinha := renomear(fim, velho) == nil
 	if err := renomear(tmp, fim); err != nil {
+		if tinha {
+			renomear(velho, fim)
+		}
 		return nil, err
 	}
+	os.RemoveAll(velho)
 	e.Pasta = e.ID
 	return e, nil
 }
@@ -187,15 +198,18 @@ func apiExtImportar(w http.ResponseWriter, r *http.Request) {
 var (
 	idExt  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 	parte  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+	reSoma = regexp.MustCompile(`\b[0-9A-Fa-f]{64}\b`)
 	webExt = &http.Client{Timeout: 90 * time.Second}
 )
+
+var lojaExt = "https://open-vsx.org" // os testes usam outra
 
 func apiExtProcurar(w http.ResponseWriter, r *http.Request) {
 	q := url.Values{"query": {r.URL.Query().Get("q")}, "category": {"Themes"}, "size": {"30"}, "sortBy": {"downloadCount"}, "sortOrder": {"desc"}}
 	if q.Get("query") != "" {
 		q.Set("sortBy", "relevance")
 	}
-	res, err := webExt.Get("https://open-vsx.org/api/-/search?" + q.Encode())
+	res, err := webExt.Get(lojaExt + "/api/-/search?" + q.Encode())
 	if err != nil {
 		falhar(w, 502, "sem ligação ao Open VSX")
 		return
@@ -216,22 +230,33 @@ func apiExtInstalar(w http.ResponseWriter, r *http.Request) {
 			falhar(w, 400, "extensão inválida")
 			return
 		}
-		res, err := webExt.Get(fmt.Sprintf("https://open-vsx.org/api/%s/%s/%s/file/%s.%s-%s.vsix", q.Namespace, q.Name, q.Version, q.Namespace, q.Name, q.Version))
-		if err != nil || res.StatusCode != 200 {
+		sitio := fmt.Sprintf("%s/api/%s/%s/%s/file/%s.%s-%s", lojaExt, q.Namespace, q.Name, q.Version, q.Namespace, q.Name, q.Version)
+		res, err := webExt.Get(sitio + ".vsix")
+		if err != nil {
 			falhar(w, 502, "não foi possível transferir a extensão")
 			return
 		}
 		defer res.Body.Close()
+		if res.StatusCode != 200 {
+			falhar(w, 502, "não foi possível transferir a extensão")
+			return
+		}
 		f, err := os.CreateTemp("", "fodasecode-*.vsix")
 		if err != nil {
 			falhar(w, 500, err.Error())
 			return
 		}
 		defer os.Remove(f.Name())
-		n, err := io.Copy(f, io.LimitReader(res.Body, 100<<20+1))
+		h := sha256.New()
+		n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(res.Body, 100<<20+1))
 		f.Close()
 		if err != nil || n > 100<<20 {
 			falhar(w, 502, "transferência incompleta ou demasiado grande")
+			return
+		}
+		// As extensões antigas não têm a soma publicada; quando há, tem de bater certo.
+		if s := somaPublicada(sitio + ".sha256"); s != "" && s != hex.EncodeToString(h.Sum(nil)) {
+			falhar(w, 502, "a extensão chegou estragada; tente outra vez")
 			return
 		}
 		vsix = f.Name()
@@ -242,6 +267,18 @@ func apiExtInstalar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	responder(w, e)
+}
+func somaPublicada(u string) string {
+	res, err := webExt.Get(u)
+	if err != nil {
+		return ""
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<10))
+	if res.StatusCode != 200 {
+		return ""
+	}
+	return strings.ToLower(reSoma.FindString(string(b)))
 }
 func extrairVsix(c string) (*extensao, error) {
 	z, err := zip.OpenReader(c)
