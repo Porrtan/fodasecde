@@ -5,7 +5,9 @@ import { api, app, emitir, h, qs } from './util';
 import { ARQUIVO, BR, GERUNDIO, GERUNDIO_SO, infinitivo } from './brasil';
 
 export interface Falha { de: number; ate: number; palavra: string; troca?: string; nota: string }
-const cache = new Map<string, number>();
+const cache = new Map<string, number>(); let idiomaCache = '';
+/** O português do corretor. Quem tem o sistema em português do Brasil começa com esse. */
+export const idioma = (): 'pt-PT' | 'pt-BR' => app.def.ortIdioma || (/^pt-BR/i.test(navigator.language) ? 'pt-BR' : 'pt-PT');
 const PAL = /\p{L}+(?:[-’']\p{L}+)*/gu;
 
 /** Verifica textos já isolados e devolve as falhas com posições absolutas. */
@@ -14,9 +16,10 @@ export async function verificar(trechos: { de: number; t: string; certo?: boolea
     const w = m[0], a = x.t[m.index! - 1] || ' ', d = x.t[m.index! + w.length] || ' ';
     return w.length > 1 && !/[\d_@#$/\\.:]/.test(a) && !/[\d_@/\\(]/.test(d) && !(d === '.' && /[\p{L}\d]/u.test(x.t[m.index! + w.length + 1] || '')) && !/\p{Ll}\p{Lu}/u.test(w) && !(w.length > 1 && w === w.toUpperCase());
   }));
+  const lingua = idioma(), brasil = lingua === 'pt-BR'; if (idiomaCache !== lingua) { cache.clear(); idiomaCache = lingua; }
   const novas = new Set<string>();
   for (const l of pal) for (const m of l) { if (!cache.has(m[0])) novas.add(m[0]); if (m[0].includes('-')) m[0].split('-').forEach(p => { if (p && !cache.has(p)) novas.add(p); }); }
-  if (novas.size) { const r = await api('/api/ortografia', { Palavras: [...novas] }); if (cache.size > 30000) cache.clear(); for (const k in r) cache.set(k, r[k]); }
+  if (novas.size) { const r = await api('/api/ortografia', { Palavras: [...novas], Idioma: lingua }); if (idiomaCache !== lingua) return []; if (cache.size > 30000) cache.clear(); for (const k in r) cache.set(k, r[k]); }
   const out: Falha[] = [];
   trechos.forEach((x, i) => {
     const l = pal[i]; if (!l.length) return;
@@ -25,10 +28,11 @@ export async function verificar(trechos: { de: number; t: string; certo?: boolea
     if (!x.certo && ing && ing * 2.5 >= l.length) return; // frase em inglês
     if (!x.certo && cls.filter(c => c === 2).length > l.length / 2 && l.length > 1) return; // não é linguagem natural
     l.forEach((m, j) => {
-      const w = m[0], de = x.de + m.index!, br = BR.get(w.toLowerCase());
+      const w = m[0], de = x.de + m.index!, br = brasil ? '' : BR.get(w.toLowerCase());
       if (br) out.push({ de, ate: de + w.length, palavra: w, troca: /^\p{Lu}/u.test(w) ? br[0].toUpperCase() + br.slice(1) : br, nota: 'Forma do Brasil' });
-      else if (cls[j] === 2) out.push({ de, ate: de + w.length, palavra: w, nota: 'Não está no dicionário pt-PT' });
+      else if (cls[j] === 2) out.push({ de, ate: de + w.length, palavra: w, nota: `Não está no dicionário ${lingua}` });
     });
+    if (brasil) return; // o resto são formas do Brasil
     for (const g of x.t.matchAll(GERUNDIO)) { const de = x.de + g.index!; if (!out.some(f => f.de >= de && f.ate <= de + g[0].length)) out.push({ de, ate: de + g[0].length, palavra: g[0], troca: `${g[1]} a ${infinitivo(g[2], g[3])}`, nota: 'Em Portugal usa-se “a” + infinitivo' }); }
     const so = x.t.match(GERUNDIO_SO); if (so) { const w = so[1] + so[2], de = x.de + so[0].length - w.length; out.push({ de, ate: de + w.length, palavra: w, troca: (/^\p{Lu}/u.test(w) ? 'A ' : 'a ') + infinitivo(so[1], so[2]).toLowerCase(), nota: 'Em Portugal usa-se “a” + infinitivo' }); }
     for (const a of x.t.matchAll(ARQUIVO)) { const w = a[1] || a[2], de = x.de + a.index! + a[0].toLowerCase().indexOf(w.toLowerCase()); out.push({ de, ate: de + w.length, palavra: w, troca: (w[0] === 'A' ? 'Ficheiro' : 'ficheiro') + (/s$/.test(w) ? 's' : ''), nota: 'Forma do Brasil' }); }
@@ -95,7 +99,7 @@ export function balao(f: Falha, trocar: (t: string) => void, fechar: () => void)
   const l = h('div.sug', f.troca ? null : h('span.mudo', 'A procurar sugestões…'));
   const bt = (t: string) => h('button', { onclick: () => { trocar(t); fechar(); } }, t);
   if (f.troca) l.append(bt(f.troca));
-  else api('/api/ortografia/sugestoes' + qs({ p: f.palavra })).then((s: string[]) => l.replaceChildren(...(s.length ? s.map(bt) : [h('span.mudo', 'Sem sugestões')]))).catch(() => {});
+  else api('/api/ortografia/sugestoes' + qs({ p: f.palavra, i: idioma() })).then((s: string[]) => l.replaceChildren(...(s.length ? s.map(bt) : [h('span.mudo', 'Sem sugestões')]))).catch(() => {});
   return h('div.balao', h('div.nota', f.nota), l, f.troca ? null : h('button.dic', { onclick: async () => { await api('/api/ortografia/aprender', { Palavra: f.palavra }); cache.clear(); fechar(); reverificar(); } }, `Adicionar “${f.palavra}” ao dicionário`));
 }
 export function ortografia(nome: string): Extension {

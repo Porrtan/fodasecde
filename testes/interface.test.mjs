@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
-import { abre, ate, dorme, porque, raiz } from './base.mjs';
+import { abre, ate, dorme, porque, raiz, ui, windows } from './base.mjs';
 
 const op = { skip: porque, timeout: 60000 };
 describe('separadores', { concurrency: 3 }, () => {
@@ -17,11 +17,18 @@ describe('separadores', { concurrency: 3 }, () => {
   });
   it('mudar de projeto só fecha depois de tudo confirmado', op, async t => {
     const x = await abre(t); await x.abre('a.txt'); await x.abre('b.txt'); await x.escreve('meu '); await x.pg.keyboard.press('Control+j'); await x.pg.locator('.t-aba').waitFor();
-    const muda = async () => { await x.pg.locator('.trilha').click({ position: { x: 5, y: 400 } }); await x.pg.keyboard.press('Control+Alt+p'); await dorme(300); await x.pg.keyboard.type('outro'); await dorme(200); await x.pg.keyboard.press('Enter'); await x.pg.locator('dialog').waitFor(); };
+    const muda = async () => { await x.pg.locator('.trilha').click({ position: { x: 5, y: 400 } });
+      // Enquanto o projeto acaba de arrancar, trocar não faz nada: numa máquina lenta é preciso pedir outra vez.
+      assert.ok(await ate(async () => {
+        await x.pg.keyboard.press('Control+Alt+p'); await x.pg.locator('.paleta input').waitFor(); await x.pg.keyboard.type('outro');
+        await x.pg.locator('.paleta .ops .on', { hasText: 'outro' }).waitFor(); await x.pg.keyboard.press('Enter');
+        return x.pg.locator('dialog:not(.paleta)').waitFor({ timeout: 2000 }).then(() => true, () => false);
+      }, 20000), 'não perguntou antes de mudar de projeto');
+    };
     await muda(); await x.pg.keyboard.press('Escape'); await dorme(1200); assert.deepEqual(await x.abas(), ['a.txt', 'b.txt']); assert.equal(await x.pg.locator('.t-aba').count(), 1);
     await muda(); await x.pg.getByRole('button', { name: 'Mudar', exact: true }).click(); await x.pg.getByText('Guardar as alterações em').waitFor(); await x.pg.keyboard.press('Escape'); await dorme(300); assert.deepEqual(await x.abas(), ['a.txt', 'b.txt']); assert.match(await x.texto(), /meu/);
     await muda(); await x.pg.getByRole('button', { name: 'Mudar', exact: true }).click(); await x.pg.getByRole('button', { name: 'Não guardar' }).click(); await ate(async () => !(await x.abas()).length);
-    await dorme(1000); assert.deepEqual(await x.abas(), []); assert.equal(x.def()['abas:' + x.P].length, 2, 'os separadores do projeto antigo ficam guardados'); assert.equal(x.rascunhos(), 0); assert.doesNotMatch(fs.readFileSync(x.P + '/b.txt', 'utf8'), /meu/); assert.deepEqual(x.erros, []);
+    await dorme(1000); assert.deepEqual(await x.abas(), []); assert.equal(x.def()['abas:' + ui(x.P)].length, 2, 'os separadores do projeto antigo ficam guardados'); assert.equal(x.rascunhos(), 0); assert.doesNotMatch(fs.readFileSync(x.P + '/b.txt', 'utf8'), /meu/); assert.deepEqual(x.erros, []);
   });
   it('mudar o nome de uma pasta mantém os ficheiros abertos', op, async t => {
     const x = await abre(t); await x.no('src').click(); await x.no('x.txt').waitFor(); await x.abre('x.txt'); await x.escreve('novo '); await x.abre('y.txt'); await x.abre('a.txt');
@@ -37,12 +44,24 @@ describe('separadores', { concurrency: 3 }, () => {
 describe('texto por guardar', { concurrency: 3 }, () => {
   it('volta depois de a janela ir abaixo, e desaparece ao guardar', op, async t => {
     const x = await abre(t); await x.abre('a.txt'); await x.escreve('IMPORTANTE '); assert.ok(await ate(() => x.rascunhos() === 1)); await x.vai();
-    assert.ok(await ate(async () => (await x.texto()).includes('IMPORTANTE'))); assert.match(await x.avisos(), /Recuperei/); assert.equal(await x.pg.locator('.aba.suja').count(), 1); assert.doesNotMatch(fs.readFileSync(x.P + '/a.txt', 'utf8'), /IMPORTANTE/);
+    assert.ok(await ate(async () => (await x.texto()).includes('IMPORTANTE'))); assert.ok(await ate(async () => /Recuperei/.test(await x.avisos())), 'não avisou que recuperou o texto'); assert.equal(await x.pg.locator('.aba.suja').count(), 1); assert.doesNotMatch(fs.readFileSync(x.P + '/a.txt', 'utf8'), /IMPORTANTE/);
     await x.pg.locator('.cm-content').click(); await x.pg.keyboard.press('Control+s'); assert.ok(await ate(() => x.rascunhos() === 0)); assert.match(fs.readFileSync(x.P + '/a.txt', 'utf8'), /IMPORTANTE/); assert.equal(await x.pg.locator('dialog').count(), 0); assert.deepEqual(x.erros, []);
   });
   it('se o ficheiro mudou entretanto, pergunta antes de gravar por cima', op, async t => {
     const x = await abre(t); await x.abre('a.txt'); await x.escreve('MEU '); await ate(() => x.rascunhos() === 1); await x.pg.goto('about:blank'); await dorme(50); fs.writeFileSync(x.P + '/a.txt', 'de outro programa\n'); await x.vai();
     assert.ok(await ate(async () => (await x.texto()).includes('MEU'))); await x.pg.locator('.cm-content').click(); await x.pg.keyboard.press('Control+s'); await x.pg.getByText('O ficheiro mudou no disco').waitFor(); assert.equal(fs.readFileSync(x.P + '/a.txt', 'utf8'), 'de outro programa\n');
+  });
+  it('repor os separadores ao arrancar não passa por cima do clique de quem usa', op, async t => {
+    const x = await abre(t); for (const n of 'abc') await x.abre(n + '.txt'); await ate(() => x.def()['abas:' + ui(x.P)]?.length === 3);
+    let solta; const espera = new Promise(r => { solta = r; }); await x.pg.route('**/api/fs/ler?*c.txt*', async r => { await espera; await r.continue(); });
+    await x.vai(); assert.ok(await ate(async () => (await x.abas()).length === 2)); await x.pg.locator('.aba .nome', { hasText: 'a.txt' }).click(); solta(); assert.ok(await ate(async () => (await x.abas()).length === 3)); await dorme(300);
+    assert.equal(await x.pg.locator('.aba.on .nome').textContent(), 'a.txt'); assert.match(await x.texto(), /a texto/); assert.deepEqual(await x.abas(), ['a.txt', 'b.txt', 'c.txt']); await x.pg.locator('.aba .nome', { hasText: 'c.txt' }).click(); assert.match(await x.texto(), /c texto/); assert.deepEqual(x.erros, []);
+  });
+  it('escrever no primeiro separador enquanto os outros carregam não o tira da frente', op, async t => {
+    const x = await abre(t); for (const n of 'abc') await x.abre(n + '.txt'); await ate(() => x.def()['abas:' + ui(x.P)]?.length === 3);
+    let solta; const espera = new Promise(r => { solta = r; }); await x.pg.route('**/api/fs/ler?*b.txt*', async r => { await espera; await r.continue(); });
+    await x.vai(); assert.ok(await ate(async () => (await x.abas()).length === 1)); await x.escreve('MEU '); solta(); assert.ok(await ate(async () => (await x.abas()).length === 3)); await dorme(300);
+    assert.equal(await x.pg.locator('.aba.on .nome').textContent(), 'a.txt'); assert.match(await x.texto(), /MEU/); assert.deepEqual(await x.abas(), ['a.txt', 'b.txt', 'c.txt']); assert.deepEqual(x.erros, []);
   });
   it('fechar sem guardar deita fora o rascunho', op, async t => {
     const x = await abre(t); await x.abre('a.txt'); await x.escreve('fora '); await ate(() => x.rascunhos() === 1); await x.pg.keyboard.press('Control+w'); await x.pg.getByRole('button', { name: 'Não guardar' }).click(); assert.ok(await ate(() => x.rascunhos() === 0)); await x.abre('a.txt'); assert.doesNotMatch(await x.texto(), /fora/);
@@ -81,7 +100,7 @@ describe('o resto', { concurrency: 3 }, () => {
   it('avisa quando não consegue guardar as definições', op, async t => {
     const x = await abre(t); await x.pg.route('**/api/definicoes', r => r.fulfill({ status: 500, body: '{"erro":"disco cheio"}' })); await x.pg.keyboard.press('Control+b'); assert.ok(await ate(async () => (await x.avisos()).includes('disco cheio')));
   });
-  it('preparar e retirar dez mil ficheiros no git', op, async t => {
+  it('preparar e retirar dez mil ficheiros no git', { ...op, skip: porque || windows && 'os nomes passam do limite do Windows' }, async t => {
     const x = await abre(t, { prep: ({ P }) => { fs.mkdirSync(P + '/muitos'); for (let i = 0; i < 10000; i++) fs.writeFileSync(`${P}/muitos/${'comprido-'.repeat(25)}${i}.txt`, ''); fs.writeFileSync(P + '/[a] *.txt', ''); } });
     const { execFileSync } = await import('node:child_process'), prep = () => execFileSync('git', ['diff', '--cached', '--name-only', '-z'], { cwd: x.P, maxBuffer: 1e8 }).toString().split('\0').length - 1;
     await x.pg.keyboard.press('Control+Shift+G'); await x.pg.locator('.lado').hover(); await x.pg.getByLabel(/Preparar tudo/).first().click({ force: true }); assert.ok(await ate(() => prep() > 10000, 20000), 'preparados: ' + prep());
@@ -92,14 +111,14 @@ describe('o resto', { concurrency: 3 }, () => {
     const x = await abre(t); await x.pg.keyboard.press('Control+Shift+L'); const i = x.pg.locator('.grupos input').first(); await i.fill(`http://localhost:${s.address().port}/`); await i.press('Enter');
     const f = x.pg.frameLocator('.grupos iframe'); await f.locator('#p', { hasText: 'correu' }).waitFor(); assert.ok(await ate(() => x.pg.evaluate(() => [...document.querySelectorAll('.grupos button')].some(b => /consola/i.test(b.title + b.getAttribute('aria-label')) && b.textContent.includes('1')))), 'o script da pré-visualização não correu');
   });
-  it('um contentor sempre a reiniciar não prende a página do Docker', op, async t => {
+  it('um contentor sempre a reiniciar não prende a página do Docker', { ...op, skip: porque || windows && 'usa um socket de Linux' }, async t => {
     let listas = 0; const c = (n, State) => ({ Id: n.repeat(64), Names: ['/' + n], Image: 'i', ImageID: 'i', State, Status: '', Created: 1, Ports: [], Labels: {} });
     const s = http.createServer((q, r) => { r.setHeader('Content-Type', 'application/json'); if (q.url.includes('/stats')) return r.end(JSON.stringify({ memory_stats: { usage: 1e6, limit: 1e9 } })); if (q.url.includes('all=1')) listas++; r.end(JSON.stringify(q.url.includes('containers/json') ? [c('a', 'running'), c('b', 'restarting')] : {})); });
     const sk = '/tmp/fodasecode-docker-' + process.pid + '.sock'; await new Promise(r => s.listen(sk, r)); t.after(() => { s.closeAllConnections(); s.close(); });
     const x = await abre(t, { env: { DOCKER_HOST: 'unix://' + sk } }); await x.pg.keyboard.press('Control+Shift+D'); await x.pg.locator('.docker [data-id]').first().waitFor(); const n = listas; await dorme(9000); assert.ok(n > 0 && listas - n <= 1, `a lista foi pedida ${listas - n} vezes em 9 segundos`); assert.deepEqual(x.erros, []);
   });
   it('as definições estragadas recuperam-se e o utilizador fica a saber', op, async t => {
-    const x = await abre(t); fs.copyFileSync(x.d + '/dados/definicoes.json', x.d + '/dados/definicoes.anterior.json'); fs.writeFileSync(x.d + '/dados/definicoes.json', '{"rec'); await x.vai(); assert.ok(await ate(async () => (await x.avisos()).includes('definições estava estragado'))); assert.deepEqual(x.def().recentes.slice(0, 2), [x.P, x.Q]);
+    const x = await abre(t); fs.copyFileSync(x.d + '/dados/definicoes.json', x.d + '/dados/definicoes.anterior.json'); fs.writeFileSync(x.d + '/dados/definicoes.json', '{"rec'); await x.vai(); assert.ok(await ate(async () => (await x.avisos()).includes('definições estava estragado'))); assert.deepEqual(x.def().recentes.slice(0, 2), [x.P, x.Q].map(p => windows ? ui(p).slice(1) : p));
   });
   it('os servidores de linguagem mostram os erros de TypeScript e de PHP', { ...op, skip: porque || !fs.existsSync(raiz + '/lsp/node_modules') && 'faltam as bibliotecas de lsp (./preparar.sh)' }, async t => {
     const x = await abre(t, { def: { inteligencia: true, protegeRam: false }, prep: ({ P }) => { fs.writeFileSync(P + '/e.ts', 'const n: number = "texto";\nexport default n;\n'); fs.writeFileSync(P + '/e.php', '<?php\nfunction soma(int $a) { return $a; }\nsoma(1, 2, 3);\n$x = ;\n'); } });

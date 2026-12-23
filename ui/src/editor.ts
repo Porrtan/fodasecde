@@ -18,7 +18,7 @@ import { sintaxe } from './problemas';
 import { minimapa } from './minimapa';
 import { extBlame, pedirBlame } from './blame';
 
-export interface AbaEditor extends Aba { view: EditorView; caminho: string; mtime: number; crlf: boolean; latin1: boolean; ling: string; extras: () => void; novo?: boolean; apagado?: boolean; semRascunho: (deVez?: boolean) => Promise<void>; mudar: (c: string) => void; recarregar: () => Promise<void> }
+export interface AbaEditor extends Aba { view: EditorView; caminho: string; mtime: number; crlf: boolean; /** Codificação no disco; vazio é UTF-8. */ cod: string; ling: string; extras: () => void; novo?: boolean; apagado?: boolean; semRascunho: (deVez?: boolean) => Promise<void>; mudar: (c: string) => void; recarregar: () => Promise<void> }
 export const editores = () => grupos.todas().filter((a): a is AbaEditor => 'view' in a);
 export const editorAtivo = () => { const a = grupos.atual?.ativa; return a && 'view' in a ? a as AbaEditor : null; };
 
@@ -62,7 +62,7 @@ export const basico = (leve = false): Extension => [
     ...closeBracketsKeymap, ...searchKeymap, ...defaultKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, ...lintKeymap, indentWithTab]),
 ];
 
-export interface Opcoes { linha?: number; coluna?: number; fim?: number; previa?: boolean; aoLado?: boolean; focar?: boolean }
+export interface Opcoes { linha?: number; coluna?: number; fim?: number; previa?: boolean; aoLado?: boolean; focar?: boolean; /** Reposta ao arrancar: não tira da frente o que a pessoa entretanto escolheu. */ repor?: boolean }
 const aAbrir = new Map<string, Promise<any>>();
 export function abrir(c: string, o: Opcoes = {}): Promise<Aba | null> {
   const tenta2 = () => abrir2(c, o).catch(e => { erro(e); return null; }), ja = aAbrir.get(c);
@@ -78,6 +78,7 @@ function irPara(v: EditorView, o: Opcoes) {
 const fonte = (c: string) => /\.pdf$/i.test(c) ? urlExt('tomoki1207.pdf/lib/web/viewer.html') + qs({ file: urlFicheiro(c) }) : urlFicheiro(c);
 async function abrir2(c: string, o: Opcoes): Promise<Aba | null> {
   const ja = grupos.achar('f:' + c);
+  if (ja && o.repor) return ja.a;
   if (ja) { ja.g.ativar(ja.a, o.focar !== false); if (!o.previa) { ja.a.previa = false; ja.g.desenhar(); } if ('view' in ja.a) irPara((ja.a as AbaEditor).view, o); return ja.a; }
   const n = base(c), ext = n.split('.').pop()!.toLowerCase();
   const simples = (el: HTMLElement, icone = 'file') => { const a: Aba = { id: 'f:' + c, titulo: n, dica: c, ficheiro: c, el, icone, previa: o.previa }; colocar(a, o); return a; };
@@ -89,7 +90,7 @@ async function abrir2(c: string, o: Opcoes): Promise<Aba | null> {
   if (['mp4', 'webm', 'mp3', 'wav', 'ogg'].includes(ext)) return simples(h('div.ver-img', h(ext[0] === 'm' && ext !== 'mp3' || ext === 'webm' ? 'video' : 'audio', { src: fonte(c), controls: true })));
   const [r, f] = await Promise.all([api('/api/rascunho' + qs({ c })).catch(() => ({})), api('/api/fs/ler' + qs({ c })).catch(e => { if (e.cod === 404) return null; throw e; })]);
   if (!f && !r.ha) throw new Error(`“${n}” já não existe.`);
-  if (!f) { const a = await criarEditor(c, { texto: '', mtime: 0, latin1: r.latin1, fimDe: r.texto }, o); a.novo = r.novo; a.apagado = !r.novo; if (a.novo) { a.id = 'novo:' + c; a.ficheiro = undefined; } colocar(a, o); comRascunho(a, r); return a; }
+  if (!f) { const a = await criarEditor(c, { texto: '', mtime: 0, cod: r.cod, fimDe: r.texto }, o); a.novo = r.novo; a.apagado = !r.novo; if (a.novo) { a.id = 'novo:' + c; a.ficheiro = undefined; } colocar(a, o); comRascunho(a, r); return a; }
   if (f.grande || f.binario) return simples(h('div.centro', vazio('file', f.grande ? 'Ficheiro demasiado grande' : 'Ficheiro binário', `${bytes(f.tamanho)}. O FodaSeCode só abre texto até 20 MB.`)));
   const a = await criarEditor(c, f, o); colocar(a, o); irPara(a.view, o); if (o.focar !== false) a.view.focus(); marcarGit(a); if (r.ha) comRascunho(a, r);
   return a;
@@ -103,7 +104,7 @@ function comRascunho(a: AbaEditor, r: any) {
 let recuperados: string[] = [];
 const avisaRecuperados = espera(300, () => { const l = recuperados; recuperados = []; if (l.length) aviso(l.length === 1 ? `Recuperei o texto por guardar de “${l[0]}”.` : `Recuperei o texto por guardar de ${l.length} ficheiros.`, 'info', [['Está bem', () => {}]]); });
 export async function reporRascunhos() {
-  if (!app.projeto) return; for (const c of await api('/api/rascunhos' + qs({ c: app.projeto })).catch(() => [])) if (!editores().some(a => a.caminho === c)) await abrir(c, { focar: false });
+  if (!app.projeto) return; for (const c of await api('/api/rascunhos' + qs({ c: app.projeto })).catch(() => [])) if (!editores().some(a => a.caminho === c)) await abrir(c, { focar: false, repor: true });
 }
 /** Troca só o meio diferente, para manter o cursor e o deslocamento. */
 function trocarMeio(v: EditorView, novo: string) {
@@ -113,7 +114,9 @@ function trocarMeio(v: EditorView, novo: string) {
 }
 /** Uma linha enorme (um .min.js, um JSON numa só linha) prende o editor a cada tecla se for toda analisada. */
 function linhaEnorme(t: string) { for (let i = 0; i < t.length;) { const j = t.indexOf('\n', i), f = j < 0 ? t.length : j; if (f - i > 50000) return true; i = f + 1; } return false; }
+let ultReposta: Aba | null = null;
 function colocar(a: Aba, o: Opcoes) {
+  if (o.repor) { const g = grupos.atual; if (!g.ativa) g.mexido = false; const fica = !!g.ativa && (g.mexido || g.ativa !== ultReposta); g.juntar(a, false, fica); if (!fica) ultReposta = a; return; }
   const g = o.aoLado ? grupos.segundo() : grupos.atual;
   const p = o.previa && g.abas.find(x => x.previa && !x.suja);
   g.juntar(a, o.focar !== false); if (p) g.fechar(p, true);
@@ -124,7 +127,7 @@ function analisarFim(t: string) {
 }
 async function criarEditor(c: string, f: any, o: Opcoes): Promise<AbaEditor> {
   const n = base(c), fim = analisarFim(f.fimDe ?? f.texto), cLing = new Compartment(), cLsp = new Compartment(), cExtra = new Compartment(), cNome = new Compartment(), grande = f.texto.length > 1500000 || linhaEnorme(f.texto);
-  const el = h('div.ed'); const a = { id: 'f:' + c, titulo: n, dica: c, ficheiro: c, caminho: c, el, mtime: f.mtime, crlf: fim === 'crlf', latin1: !!f.latin1, ling: 'Texto', previa: o.previa } as AbaEditor;
+  const el = h('div.ed'); const a = { id: 'f:' + c, titulo: n, dica: c, ficheiro: c, caminho: c, el, mtime: f.mtime, crlf: fim === 'crlf', cod: f.cod || '', ling: 'Texto', previa: o.previa } as AbaEditor;
   const porNome = (c: string) => grande ? [] : [comServidor(c) ? [] : sintaxe(base(c)), ortografia(base(c))];
   let salvo: any; const extras = () => [app.def.minimapa === false || grande ? [] : minimapa(marcasDe), app.def.blame === false || grande ? [] : extBlame()];
   a.extras = () => { a.view.dispatch({ effects: cExtra.reconfigure(extras()) }); pedirBlame(a); };
@@ -141,7 +144,7 @@ async function criarEditor(c: string, f: any, o: Opcoes): Promise<AbaEditor> {
   // O texto por guardar vai para o disco à parte, um segundo depois de parar de escrever.
   let temRascunho = false, parado = false, emCurso: Promise<any> = Promise.resolve();
   const texto = () => { const t = a.view.state.doc.toString(); return a.crlf ? t.replace(/\n/g, '\r\n') : t; };
-  const guardaRascunho = espera(1000, () => { if ((a as any).morto || parado || !a.suja) return; temRascunho = true; const x = { Caminho: a.caminho, Texto: texto(), Mtime: a.mtime, Latin1: a.latin1, Novo: !!a.novo }; emCurso = emCurso.then(() => api('/api/rascunho', x)).catch(() => {}); });
+  const guardaRascunho = espera(1000, () => { if ((a as any).morto || parado || !a.suja) return; temRascunho = true; const x = { Caminho: a.caminho, Texto: texto(), Mtime: a.mtime, Cod: a.cod, Novo: !!a.novo }; emCurso = emCurso.then(() => api('/api/rascunho', x)).catch(() => {}); });
   (a as any).comRascunho = () => { temRascunho = true; };
   a.semRascunho = (deVez = false) => { parado ||= deVez; if (!temRascunho) return Promise.resolve(); temRascunho = false; const x = { Caminho: a.caminho, Apagar: true }; return emCurso = emCurso.then(() => api('/api/rascunho', x)).catch(() => {}); };
   a.fechar = () => { (a as any).morto = true; avisoApagado?.remove(); a.semRascunho(); a.view.destroy(); emitir('pastas'); };
@@ -153,7 +156,7 @@ async function criarEditor(c: string, f: any, o: Opcoes): Promise<AbaEditor> {
     if ((a as any).morto) return false; if (a.novo && !(await darNome(a))) return false;
     if (app.def.formatarGuardar) await formatar(a, true);
     const doc = a.view.state.doc, t = texto();
-    const grava = (mt: number) => api('/api/fs/gravar', { Caminho: a.caminho, Texto: t, Mtime: mt, Latin1: a.latin1 });
+    const grava = (mt: number) => api('/api/fs/gravar', { Caminho: a.caminho, Texto: t, Mtime: mt, Cod: a.cod });
     try {
       let r; try { r = await grava(a.mtime); } catch (e: any) {
         if (e.cod !== 409) throw e;
@@ -172,14 +175,14 @@ async function criarEditor(c: string, f: any, o: Opcoes): Promise<AbaEditor> {
       docApagado = a.suja ? null : a.view.state.doc; a.apagado = true; a.mtime = 0; salvo = null; a.suja = true; a.previa = false; guardaRascunho(); redesenhar(a); avisoApagado = aviso(`“${a.titulo}” foi apagado do disco. O texto continua aqui: guardar volta a criá-lo.`, 'info', [['Está bem', () => {}]]); return;
     }
     a.apagado = false; avisoApagado?.remove(); if (x.mtime === a.mtime || x.texto == null) return;
-    if (a.suja && norma(x.texto) === a.view.state.doc.toString()) { a.mtime = x.mtime; salvo = a.view.state.doc; a.suja = false; a.semRascunho(); redesenhar(a); return; }
+    if (a.suja && norma(x.texto) === a.view.state.doc.toString()) { a.mtime = x.mtime; a.cod = x.cod || ''; salvo = a.view.state.doc; a.suja = false; a.semRascunho(); redesenhar(a); return; }
     if (a.suja) { if ((a as any).avisado !== x.mtime) { (a as any).avisado = x.mtime; aviso(`“${a.titulo}” mudou no disco e tem alterações por guardar.`, 'info', [['Usar a versão do disco', () => repor(x)], ['Manter a minha', () => {}]]); } return; }
     repor(x);
   };
   const norma = (t: string) => analisarFim(t) === 'crlf' ? t.replace(/\r\n/g, '\n') : t;
   const repor = (x: any) => {
     trocarMeio(a.view, norma(x.texto));
-    a.mtime = x.mtime; salvo = a.view.state.doc; a.suja = false; a.semRascunho(); redesenhar(a); marcarGit(a); pedirBlame(a);
+    a.mtime = x.mtime; a.cod = x.cod || ''; salvo = a.view.state.doc; a.suja = false; a.semRascunho(); redesenhar(a); marcarGit(a); pedirBlame(a);
   };
   const ligaLing = () => {
     const c = a.caminho, d = grande ? null : linguagem(base(c)); a.ling = d ? LING[d.name] || d.name : 'Texto'; if (!d) return a.view.dispatch({ effects: cLing.reconfigure([]) });

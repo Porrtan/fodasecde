@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"os"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -14,17 +15,24 @@ import (
 type afixo struct {
 	tira, junta string
 	cond        [][]rune // por posição; a primeira runa '^' nega, vazio aceita tudo
-	flag        byte
+	flag        rune
 	cruza       bool
 }
 type dicio struct {
 	pal      map[string]string  // palavra -> marcas
+	mistas   map[string]bool    // as que têm maiúsculas pelo meio (“GHz”), tal como ficam TODAS EM MAIÚSCULAS
 	suf, pre map[string][]afixo // pelo texto que acrescentam
 	maxS     int
 	maxP     int
 	rep      [][2]string
+	corta    []string // BREAK: onde se pode partir uma palavra; vazio é em qualquer hífen
 	try      []rune
+	proibida rune // FORBIDDENWORD: está na lista para ser dada como erro
+	calada   rune // NOSUGGEST: é certa, mas não se sugere
 }
+
+// marca lê a marca de um afixo: uma letra, que com FLAG UTF-8 pode ocupar mais de um byte.
+func marca(s string) rune { r, _ := utf8.DecodeRuneInString(s); return r }
 
 func condicao(s string) (out [][]rune) {
 	if s == "." {
@@ -72,7 +80,7 @@ func abrirDicio(aff, dic string) *dicio {
 		return nil
 	}
 	defer f.Close()
-	d := &dicio{pal: map[string]string{}, suf: map[string][]afixo{}, pre: map[string][]afixo{}}
+	d := &dicio{pal: map[string]string{}, mistas: map[string]bool{}, suf: map[string][]afixo{}, pre: map[string][]afixo{}}
 	cruza := map[string]bool{}
 	for s := bufio.NewScanner(f); s.Scan(); {
 		c := strings.Fields(strings.TrimPrefix(s.Text(), "\uFEFF"))
@@ -82,6 +90,14 @@ func abrirDicio(aff, dic string) *dicio {
 		switch c[0] {
 		case "TRY":
 			d.try = []rune(c[1])
+		case "BREAK":
+			if _, err := strconv.Atoi(c[1]); err != nil { // a primeira linha só diz quantas são
+				d.corta = append(d.corta, c[1])
+			}
+		case "FORBIDDENWORD":
+			d.proibida = marca(c[1])
+		case "NOSUGGEST":
+			d.calada = marca(c[1])
 		case "REP":
 			if len(c) >= 3 {
 				d.rep = append(d.rep, [2]string{c[1], strings.ReplaceAll(c[2], "_", " ")})
@@ -94,7 +110,7 @@ func abrirDicio(aff, dic string) *dicio {
 			if len(c) < 4 {
 				continue
 			}
-			a := afixo{tira: c[2], junta: strings.SplitN(c[3], "/", 2)[0], flag: c[1][0], cruza: cruza[c[0]+c[1]]}
+			a := afixo{tira: c[2], junta: strings.SplitN(c[3], "/", 2)[0], flag: marca(c[1]), cruza: cruza[c[0]+c[1]]}
 			if len(c) > 4 {
 				a.cond = condicao(c[4])
 			}
@@ -130,12 +146,15 @@ func abrirDicio(aff, dic string) *dicio {
 			p, m = p[:i+1], p[i+2:]
 		}
 		d.pal[p] += m + "\x00" // a mesma palavra pode ter várias entradas
+		if min, mai := strings.ToLower(p), strings.ToUpper(p); p != min && p != mai && p != titulo(min) && (d.proibida == 0 || !strings.ContainsRune(m, d.proibida)) {
+			d.mistas[mai] = true
+		}
 	}
 	return d
 }
 
 // tem diz se alguma entrada da palavra tem todas as marcas pedidas.
-func (d *dicio) tem(p string, fs ...byte) bool {
+func (d *dicio) tem(p string, fs ...rune) bool {
 	m, ok := d.pal[p]
 	if !ok {
 		return false
@@ -146,7 +165,7 @@ func (d *dicio) tem(p string, fs ...byte) bool {
 	for _, e := range strings.Split(m, "\x00") {
 		todas := e != ""
 		for _, f := range fs {
-			todas = todas && strings.IndexByte(e, f) >= 0
+			todas = todas && strings.ContainsRune(e, f)
 		}
 		if todas {
 			return true
@@ -172,6 +191,9 @@ func (d *dicio) semSufixo(p string, f func(base string, a afixo) bool) bool {
 	return false
 }
 func (d *dicio) forma(p string) bool {
+	if d.proibida != 0 && d.tem(p, d.proibida) {
+		return false
+	}
 	if d.tem(p) {
 		return true
 	}
@@ -207,7 +229,7 @@ func (d *dicio) certaSo(p string) bool {
 		return false
 	}
 	if strings.ToUpper(p) == p { // TUDO EM MAIÚSCULAS
-		return d.forma(min) || d.forma(titulo(min))
+		return d.forma(min) || d.forma(titulo(min)) || d.mistas[p]
 	}
 	return unicode.IsUpper(r[0]) && string(r[1:]) == strings.ToLower(string(r[1:])) && d.forma(min)
 }
@@ -225,8 +247,9 @@ func numero(p string) bool {
 	return !sep
 }
 func (d *dicio) certaParte(p string) bool {
-	p = strings.TrimRight(p, ".")
-	return p == "" || numero(p) || d.certaSo(p)
+	s := strings.TrimRight(p, ".")
+	// Uma abreviatura (“aprox.”) está no dicionário com o ponto.
+	return s == "" || numero(s) || d.certaSo(s) || (s != p && d.certaSo(s+"."))
 }
 func (d *dicio) certa(p string) bool {
 	if len(p) > 176 { // o mesmo limite do Hunspell
@@ -234,6 +257,9 @@ func (d *dicio) certa(p string) bool {
 	}
 	if d.certaParte(p) {
 		return true
+	}
+	if len(d.corta) > 0 {
+		return d.certaCortada(p)
 	}
 	// Como no Hunspell, uma palavra com hífen vale se cada parte valer. Uma parte pode ter hífenes (“guarda-chuva”).
 	ps := strings.Split(p, "-")
@@ -249,6 +275,24 @@ func (d *dicio) certa(p string) bool {
 	}
 	return vale[len(ps)]
 }
+
+// certaCortada segue as regras BREAK do dicionário: “^ex-” aceita ex- no começo, “-chefe$” aceita -chefe no fim, e as outras partem no meio.
+func (d *dicio) certaCortada(p string) bool {
+	for _, c := range d.corta {
+		if x, ok := strings.CutPrefix(c, "^"); ok {
+			if r, ok := strings.CutPrefix(p, x); ok && r != "" && d.certa(r) {
+				return true
+			}
+		} else if x, ok := strings.CutSuffix(c, "$"); ok {
+			if r, ok := strings.CutSuffix(p, x); ok && r != "" && d.certa(r) {
+				return true
+			}
+		} else if a, b, ok := strings.Cut(p, c); ok && a != "" && b != "" && d.certa(a) && d.certa(b) {
+			return true
+		}
+	}
+	return false
+}
 func (d *dicio) juntar(p string) { d.pal[p] += "\x00" }
 func (d *dicio) sugerir(p string) (out []string) {
 	visto := map[string]bool{p: true}
@@ -259,6 +303,9 @@ func (d *dicio) sugerir(p string) (out []string) {
 		}
 		visto[s] = true
 		for _, x := range strings.Fields(s) {
+			if d.calada != 0 && d.tem(x, d.calada) {
+				return
+			}
 			if !d.certa(x) && !(maius && d.certa(titulo(x))) {
 				return
 			}

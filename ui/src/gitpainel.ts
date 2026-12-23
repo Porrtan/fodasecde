@@ -2,7 +2,7 @@
 import { api, app, aviso, base, btIcone, correr, dialogo, espera, h, haQuanto, icone, junto, menu, menuDe, ouvir, qs, vazio, type Item } from './util';
 import { abrir, abrirDif } from './editor';
 import { divisoria } from './grupos';
-import { verificar } from './ortografia';
+import { verificar, idioma } from './ortografia';
 import { iconeFicheiro } from './tema';
 import * as G from './git';
 import { abrirGrafico, criarGrafico, leNomes, listaAlt } from './gitgrafico';
@@ -18,7 +18,7 @@ const rever = espera(500, async () => {
   if (app.def.ortografia === false || !msg.value.trim()) return rev.replaceChildren();
   const t = msg.value, f = await verificar([{ de: 0, t }]).catch(() => []); if (t !== msg.value) return; const vistas = new Set<string>(), l = f.filter(x => { const k = x.palavra.toLowerCase(); return !vistas.has(k) && vistas.add(k); });
   rev.replaceChildren(...(l.length ? [h('span.mudo', 'Rever:'), ...l.slice(0, 6).map(x => h('button', { title: x.nota, onclick: async (e: MouseEvent) => {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect(), op: string[] = x.troca ? [x.troca] : await api('/api/ortografia/sugestoes' + qs({ p: x.palavra })).catch(() => []);
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect(), op: string[] = x.troca ? [x.troca] : await api('/api/ortografia/sugestoes' + qs({ p: x.palavra, i: idioma() })).catch(() => []);
     menu({ clientX: r.left, clientY: r.bottom + 3 }, [...(op.length ? op.slice(0, 6).map(s => ({ t: s, f: () => { if (msg.value.slice(x.de, x.ate) === x.palavra) escreve(msg.value.slice(0, x.de) + s + msg.value.slice(x.ate)); } })) : [{ t: 'Sem sugestões', off: true }]), ...(x.troca ? [] : ['-' as const, { t: `Juntar “${x.palavra}” ao dicionário`, i: 'plus', f: async () => { await api('/api/ortografia/aprender', { Palavra: x.palavra }); (await import('./ortografia')).esquecer(); rever(); } }])]);
   } }, x.palavra)), l.length > 6 ? h('span.mudo', `e mais ${l.length - 6}`) : null].filter(Boolean) as Node[] : []));
 });

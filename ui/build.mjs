@@ -1,7 +1,8 @@
 import { build } from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
-const raiz = path.dirname(new URL(import.meta.url).pathname), dist = path.join(raiz, 'dist');
+import { fileURLToPath } from 'node:url';
+const raiz = path.dirname(fileURLToPath(import.meta.url)), dist = path.join(raiz, 'dist');
 // Os pedaços antigos ficam uma semana: uma janela já aberta ainda pode precisar deles.
 const ped = path.join(dist, 'p'), velho = Date.now() - 7 * 864e5;
 if (fs.existsSync(ped)) for (const f of fs.readdirSync(ped)) if (fs.statSync(path.join(ped, f)).mtimeMs < velho) fs.rmSync(path.join(ped, f));

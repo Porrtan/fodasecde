@@ -9,14 +9,18 @@ export class Grupo {
   abas: Aba[] = []; ativa: Aba | null = null; hist: Aba[] = [];
   barra = h('div.abas', { role: 'tablist' }); corpo = h('div.corpo-aba'); acoes = h('div.abas-acoes');
   el = h('section.grupo', h('div.topo-abas', this.barra, this.acoes), this.corpo);
+  /** Já houve um clique ou uma tecla aqui desde que se começou a repor os separadores (ver colocar, no editor). */
+  mexido = false;
   constructor() {
     this.el.addEventListener('focusin', () => { grupos.atual = this; });
-    this.el.addEventListener('pointerdown', () => { grupos.atual = this; });
+    this.el.addEventListener('pointerdown', () => { grupos.atual = this; this.mexido = true; });
+    this.el.addEventListener('keydown', () => { this.mexido = true; }, true);
     this.barra.addEventListener('wheel', (e: WheelEvent) => { if (!e.deltaX) this.barra.scrollLeft += e.deltaY; }, { passive: true });
   }
-  juntar(a: Aba, focar = true) {
+  juntar(a: Aba, focar = true, atras = false) {
     const i = this.ativa ? this.abas.indexOf(this.ativa) + 1 : this.abas.length;
-    this.abas.splice(i, 0, a); a.el.classList.add('vista'); a.el.hidden = true; this.corpo.append(a.el); this.ativar(a, focar);
+    this.abas.splice(i, 0, a); a.el.classList.add('vista'); a.el.hidden = true; this.corpo.append(a.el);
+    if (atras) { this.abas.push(...this.abas.splice(i, 1)); this.hist.push(a); this.desenhar(); grupos.mudou(); } else this.ativar(a, focar);
   }
   ativar(a: Aba, focar = true) {
     if (this.ativa !== a) { if (this.ativa) { this.ativa.el.hidden = true; this.ativa.esconder?.(); } this.ativa = a; a.el.hidden = false; a.mostrar?.(); }

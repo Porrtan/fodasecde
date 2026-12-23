@@ -91,17 +91,10 @@ func apiLerFicheiro(w http.ResponseWriter, r *http.Request) {
 		falhar(w, 500, err.Error())
 		return
 	}
-	// Ficheiros que não são UTF-8 abrem só para leitura, para nunca estragar a codificação.
-	if bytes.IndexByte(b[:min(len(b), 8000)], 0) >= 0 {
-		res["binario"] = true
-	} else if utf8.Valid(b) {
-		res["texto"] = string(b)
+	if t, cod, ok := lerTexto(b); ok {
+		res["texto"], res["cod"] = t, cod
 	} else {
-		rs := make([]rune, len(b))
-		for i, x := range b {
-			rs[i] = rune(x)
-		}
-		res["texto"], res["latin1"] = string(rs), true
+		res["binario"] = true
 	}
 	responderCru(w, res)
 }
@@ -183,9 +176,8 @@ func gravarAtomico(c string, b []byte, modo fs.FileMode) error {
 
 func apiGravar(w http.ResponseWriter, r *http.Request) {
 	var q struct {
-		Caminho, Texto string
-		Mtime          int64
-		Latin1         bool
+		Caminho, Texto, Cod string
+		Mtime               int64
 	}
 	if !ler(w, r, &q) {
 		return
@@ -194,16 +186,10 @@ func apiGravar(w http.ResponseWriter, r *http.Request) {
 		falhar(w, 409, "o ficheiro mudou no disco")
 		return
 	}
-	b := []byte(q.Texto)
-	if q.Latin1 {
-		b = b[:0]
-		for _, x := range q.Texto {
-			if x > 255 {
-				falhar(w, 400, "este ficheiro está em Latin-1 e não suporta o carácter "+string(x))
-				return
-			}
-			b = append(b, byte(x))
-		}
+	b, err := escreverTexto(q.Texto, q.Cod)
+	if err != nil {
+		falhar(w, 400, err.Error())
+		return
 	}
 	if q.Mtime == 0 { // novo ou apagado entretanto: a pasta também pode já não existir
 		os.MkdirAll(filepath.Dir(q.Caminho), 0o755)
@@ -269,14 +255,14 @@ func apiMover(w http.ResponseWriter, r *http.Request) {
 		falhar(w, 409, "já existe um ficheiro com esse nome")
 		return
 	}
-	terminar(w, os.Rename(q.De, q.Para))
+	terminar(w, comPastaSolta(q.De, func() error { return renomear(q.De, q.Para) }))
 }
 func apiLixo(w http.ResponseWriter, r *http.Request) {
 	var q struct{ Caminho string }
 	if !ler(w, r, &q) {
 		return
 	}
-	terminar(w, paraLixo(q.Caminho))
+	terminar(w, comPastaSolta(q.Caminho, func() error { return paraLixo(q.Caminho) }))
 }
 
 // ---------- índice e procura ----------
@@ -416,9 +402,14 @@ func apiProcurar(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				b, err := os.ReadFile(p)
-				if err != nil || bytes.IndexByte(b[:min(len(b), 4000)], 0) >= 0 {
+				if err != nil {
 					continue
 				}
+				texto, _, ok := lerTexto(b)
+				if !ok {
+					continue
+				}
+				b = []byte(texto)
 				if comRegex {
 					b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
 				}
@@ -480,6 +471,27 @@ func apiProcurar(w http.ResponseWriter, r *http.Request) {
 
 // ---------- vigia de ficheiros ----------
 
+// Em Windows, uma pasta não muda de nome nem vai para o lixo enquanto alguém vigia as que tem dentro.
+var (
+	vigiasMu sync.Mutex
+	vigias   = map[*vigia]bool{}
+)
+
+type vigia struct{ solta, volta func(dir string) }
+
+func comPastaSolta(c string, f func() error) error {
+	if !emWindows {
+		return f()
+	}
+	vigiasMu.Lock()
+	defer vigiasMu.Unlock()
+	for v := range vigias {
+		v.solta(c)
+		defer v.volta(c)
+	}
+	return f()
+}
+
 // O git cria e apaga index.lock e semelhantes a toda a hora. Os outros .lock (yarn.lock, Cargo.lock) são ficheiros normais.
 func deTrinco(c string) bool {
 	return strings.HasSuffix(c, ".lock") && strings.Contains(filepath.ToSlash(c), "/.git/")
@@ -519,6 +531,21 @@ func wsEventos(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	esta := &vigia{solta: func(c string) {
+		mu.Lock()
+		defer mu.Unlock()
+		c = filepath.Clean(c)
+		for d, ok := range atuais {
+			if n := filepath.Clean(d); ok && (n == c || strings.HasPrefix(n, c+string(filepath.Separator))) {
+				v.Remove(d)
+				atuais[d] = false
+			}
+		}
+	}, volta: func(string) { revigiar(nil) }}
+	vigiasMu.Lock()
+	vigias[esta] = true
+	vigiasMu.Unlock()
+	defer func() { vigiasMu.Lock(); delete(vigias, esta); vigiasMu.Unlock() }()
 	go func() {
 		defer parar()
 		for {

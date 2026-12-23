@@ -12,10 +12,12 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 const (
@@ -59,20 +61,49 @@ func grupoProprio(*exec.Cmd) {}
 func grupoVivo(int) bool     { return false } // terminarGrupo já obriga a sair
 func terminarGrupo(pid int, _ bool) {
 	// Termina o processo e os que ele abriu.
-	filho := map[int][]int{}
-	for _, p := range processos() {
-		filho[p.pai] = append(filho[p.pai], p.pid)
-	}
-	l := []int{pid}
-	for i := 0; i < len(l) && i < 500; i++ {
-		l = append(l, filho[l[i]]...)
-	}
-	for _, p := range l {
+	for _, p := range append([]int{pid}, descendentes(processos(), pid, nascimento)...) {
 		if h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(p)); err == nil {
 			windows.TerminateProcess(h, 1)
 			windows.CloseHandle(h)
 		}
 	}
+}
+
+// nascimento diz quando o processo começou, ou 0 se não o conseguir saber.
+func nascimento(pid int) int64 {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return 0
+	}
+	defer windows.CloseHandle(h)
+	var c, s, k, u windows.Filetime
+	if windows.GetProcessTimes(h, &c, &s, &k, &u) != nil {
+		return 0
+	}
+	return c.Nanoseconds()
+}
+
+// descendentes devolve os processos abertos por raiz e pelos filhos dele. O Windows reutiliza os números dos processos e
+// não atualiza o do pai: um programa mais velho do que o "pai" é de outra família e nunca pode entrar na lista.
+func descendentes(ps []processo, raiz int, nasceu func(int) int64) (l []int) {
+	filho := map[int][]int{}
+	for _, p := range ps {
+		filho[p.pai] = append(filho[p.pai], p.pid)
+	}
+	visto := map[int]bool{raiz: true}
+	for fila := []int{raiz}; len(fila) > 0 && len(l) < 500; fila = fila[1:] {
+		pai := nasceu(fila[0])
+		if pai == 0 {
+			continue
+		}
+		for _, p := range filho[fila[0]] {
+			if n := nasceu(p); !visto[p] && n >= pai {
+				visto[p] = true
+				l, fila = append(l, p), append(fila, p)
+			}
+		}
+	}
+	return
 }
 
 // ---------- ficheiros ----------
@@ -106,12 +137,26 @@ func paraLixo(c string) error {
 		return err
 	}
 	u = append(u, 0) // a lista acaba com dois zeros
+	// Um git acabado de lançar pode ainda estar a usar a pasta: insiste-se um pouco.
+	for i := 0; ; i++ {
+		if r := apagarParaReciclagem(u); r == 0 {
+			return nil
+		} else if _, err := os.Lstat(c); err != nil {
+			return nil
+		} else if i == 9 {
+			return errors.New("não foi possível mover para a Reciclagem (código " + strconv.Itoa(int(r)) + "). Veja se outro programa está a usar o ficheiro")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+func apagarParaReciclagem(u []uint16) uintptr {
 	// FO_DELETE; ALLOWUNDO manda para a Reciclagem; WANTNUKEWARNING avisa se for apagar de vez.
 	op := shFileOp{fn: 3, de: &u[0], flags: 0x40 | 0x10 | 0x4 | 0x400 | 0x4000}
-	if r, _, _ := shell32.NewProc("SHFileOperationW").Call(uintptr(unsafe.Pointer(&op))); r != 0 || op.aborta != 0 {
-		return errors.New("não foi possível mover para a Reciclagem (código " + strconv.Itoa(int(r)) + ")")
+	r, _, _ := shell32.NewProc("SHFileOperationW").Call(uintptr(unsafe.Pointer(&op)))
+	if r == 0 && op.aborta != 0 {
+		return 1223 // cancelado
 	}
-	return nil
+	return r
 }
 func abrirFora(u string) error {
 	v, _ := windows.UTF16PtrFromString("open")
@@ -195,21 +240,16 @@ func kbDe(pid int) int {
 }
 func memoriaPropria() (editor, outros int) {
 	ps, eu := processos(), os.Getpid()
-	pais := map[int]int{}
+	nomes := map[int]string{}
 	for _, p := range ps {
-		pais[p.pid] = p.pai
+		nomes[p.pid] = p.nome
 	}
 	editor = kbDe(eu)
-	for _, p := range ps {
-		for q, n := pais[p.pid], 0; p.pid != eu && q > 0 && n < 40; q, n = pais[q], n+1 {
-			if q == eu {
-				if strings.HasPrefix(strings.ToLower(p.nome), "msedgewebview2") {
-					editor += kbDe(p.pid)
-				} else {
-					outros += kbDe(p.pid)
-				}
-				break
-			}
+	for _, p := range descendentes(ps, eu, nascimento) {
+		if strings.HasPrefix(strings.ToLower(nomes[p]), "msedgewebview2") {
+			editor += kbDe(p)
+		} else {
+			outros += kbDe(p)
 		}
 	}
 	return
@@ -249,7 +289,17 @@ func ativarVersao(v string) error {
 	if err := os.WriteFile(t, []byte(v), 0o644); err != nil {
 		return err
 	}
-	return renomear(t, filepath.Join(baseInst, "atual.txt"))
+	if err := renomear(t, filepath.Join(baseInst, "atual.txt")); err != nil {
+		return err
+	}
+	// A versão que aparece em Definições > Aplicações; se falhar, não impede a atualização.
+	if k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Uninstall\FodaSeCode`, registry.QUERY_VALUE|registry.SET_VALUE); err == nil {
+		defer k.Close()
+		if d, _, err := k.GetStringValue("InstallLocation"); err == nil && strings.EqualFold(filepath.Clean(d), filepath.Clean(baseInst)) {
+			k.SetStringValue("DisplayVersion", v)
+		}
+	}
+	return nil
 }
 func antesDeArrancar() bool {
 	b, err := os.ReadFile(filepath.Join(appDir, "atual.txt"))

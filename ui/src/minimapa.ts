@@ -40,7 +40,7 @@ export function minimapa(git: (s: EditorState) => { de: number; c: string }[]): 
           if (p >= ln.to) { if (n >= l1) { p = to; return; } ln = d.line(++n); p = ln.from; col = 0; if (p >= to) return; continue; }
           if (col > maxc) { p = Math.min(to, ln.to); if (p >= to) return; continue; }
           const f = Math.min(to, ln.to), t = ln.text; let i = p - ln.from; const fi = f - ln.from;
-          while (i < fi && col <= maxc) { const x = t.charCodeAt(i); if (x === 9) { col += tab - col % tab; i++; } else if (x === 32) { col++; i++; } else { const c0 = col; while (i < fi && (t.charCodeAt(i) > 32)) { i++; col++; } c.fillRect(6 + c0 * CW, (n - 1) * LH - off, Math.min(col - c0, maxc - c0) * CW, 2); } }
+          while (i < fi && col <= maxc) { const x = t.charCodeAt(i); if (x === 9) { col += tab - col % tab; i++; } else if (x <= 32) { col++; i++; } /* também os caracteres de controlo: sem avançar aqui, o ciclo não acabava */ else { const c0 = col; while (i < fi && (t.charCodeAt(i) > 32)) { i++; col++; } c.fillRect(6 + c0 * CW, (n - 1) * LH - off, Math.min(col - c0, maxc - c0) * CW, 2); } }
           p = i >= fi ? f : p; if (i < fi) col = maxc + 1;
         }
       };

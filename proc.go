@@ -241,7 +241,14 @@ func (l *limitado) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 func matar(cmd *exec.Cmd) {
-	if cmd.Process != nil {
+	if cmd.Process == nil {
+		return
+	}
+	filhosMu.Lock()
+	vivo := filhos[cmd.Process.Pid]
+	filhosMu.Unlock()
+	// Depois de acabar, em Windows, o número pode já ser de outro programa. Em Linux ainda pode haver filhos no grupo.
+	if vivo || !emWindows {
 		terminarDeVez(cmd.Process.Pid)
 	}
 }

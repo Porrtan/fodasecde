@@ -37,7 +37,8 @@ Esta cópia guarda as definições em `dados/`, à parte da versão instalada, e
 | Comando | Para quê |
 |---|---|
 | `./construir.sh` | Compila tudo. Com `ui` ou `go`, só essa parte |
-| `./verificar.sh` | Tipos, testes e compilação para Windows. Corra antes de enviar. Os testes da interface precisam do Chrome ou do Chromium; sem ele, são saltados. O GitHub corre o mesmo em cada envio |
+| `./verificar.sh` | Tipos, testes e compilação para Windows. Corra antes de enviar. Os testes da interface precisam do Chrome, do Chromium ou do Edge; sem ele, são saltados. O GitHub corre o mesmo em cada envio, em Linux e em Windows |
+| `testes/windows.mjs` | Instala, usa, atualiza e desinstala num Windows verdadeiro. Corre sozinho no GitHub (Windows 2022 e 2025). Não o corra no seu computador: instala e desinstala na conta de quem o corre. |
 | `./fodasecode -servir -porta 8100` | Abre no navegador em vez da janela, útil para ver a consola |
 
 Cada mudança vai no seu ramo:
@@ -53,7 +54,7 @@ Depois de a enviar, abra um *pull request* para `main`.
 | Ficheiros | O que fazem |
 |---|---|
 | `main.go`, `server.go` | Arranque e pedidos da interface |
-| `fs.go`, `projetos.go`, `node.go`, `net.go`, `ext.go` | Ficheiros, projetos, Node, sites e Docker, extensões |
+| `fs.go`, `codificacao.go`, `projetos.go`, `node.go`, `net.go`, `ext.go` | Ficheiros e a sua codificação, projetos, Node, sites e Docker, extensões |
 | `proc.go`, `ram.go` | Terminais, servidores de linguagem e proteção da RAM |
 | `atualizar.go` | Atualizações |
 | `rascunhos.go` | O texto por guardar, para não se perder |
