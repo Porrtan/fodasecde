@@ -16,8 +16,9 @@ export const dorme = ms => new Promise(r => setTimeout(r, ms));
 /** Espera até a condição valer; ao fim do tempo devolve o último valor, para o teste mostrar o que falhou. */
 export async function ate(f, max = 8000) { let v; for (const t = Date.now(); Date.now() - t < max; await dorme(50)) if (v = await f()) return v; return v; }
 
-/** O Windows ainda segura a pasta um instante depois de o programa fechar, e o maxRetries do Node não espera por isso. Se nunca a largar, o teste falha. */
-export async function apaga(d, max = 20000) {
+/** O Windows ainda segura a pasta depois de o programa fechar: um instante num PC, quase um minuto nas máquinas do GitHub, mesmo sem nenhum
+ * processo a usá-la. O maxRetries do Node não espera por isso. Se nunca a largar, o teste falha e diz o que ficou aberto. */
+export async function apaga(d, max = 120000) {
   for (const t = Date.now(); ; await dorme(200)) try { return fs.rmSync(d, { recursive: true, force: true }); } catch (e) { if (!['EBUSY', 'EPERM', 'ENOTEMPTY', 'EACCES'].includes(e.code) || Date.now() - t > max) throw e; }
 }
 
