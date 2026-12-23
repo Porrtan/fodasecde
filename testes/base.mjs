@@ -22,14 +22,49 @@ export async function ate(f, max = 8000) {
   return v;
 }
 
-/** O Windows ainda segura a pasta um instante depois de o programa fechar, e o maxRetries do Node não espera por isso. Se nunca a largar, o teste falha. */
-export async function apaga(d, max = 20000) {
+/** O Windows ainda segura a pasta depois de o programa fechar: um instante num PC, quase um minuto nas máquinas do GitHub, mesmo sem nenhum
+ * processo a usá-la. O maxRetries do Node não espera por isso. Se nunca a largar, o teste falha e diz o que ficou aberto. */
+export async function apaga(d, max = 120000) {
   for (const t = Date.now(); ; await dorme(200))
     try {
       return fs.rmSync(d, { recursive: true, force: true });
     } catch (e) {
       if (!['EBUSY', 'EPERM', 'ENOTEMPTY', 'EACCES'].includes(e.code) || Date.now() - t > max) throw e;
     }
+}
+
+/** Os processos que o programa abriu e que lhe sobreviveram (o Windows guarda o número do pai mesmo depois de ele acabar). */
+function sobras(pid) {
+  if (!windows) return '';
+  try {
+    const l = [].concat(
+      JSON.parse(
+        execFileSync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | select ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress',
+          ],
+          { encoding: 'utf8', maxBuffer: 1 << 26 },
+        ),
+      ),
+    );
+    const de = new Set([pid]),
+      out = [];
+    for (let n = -1; n !== de.size;) {
+      n = de.size;
+      for (const p of l)
+        if (de.has(p.ParentProcessId) && !de.has(p.ProcessId)) {
+          de.add(p.ProcessId);
+          out.push(`${p.Name} (${String(p.CommandLine).slice(0, 200)})`);
+        }
+    }
+    return out.join('; ');
+  } catch (e) {
+    return 'não consegui ver: ' + e.message;
+  }
 }
 
 const noWindows = ['ProgramFiles(x86)', 'ProgramFiles']
@@ -81,7 +116,13 @@ export async function abre(t, { env = {}, def = {}, prep = () => {} } = {}) {
     s.kill();
     await new Promise(r => (s.exitCode === null && s.signalCode === null ? s.once('exit', r) : r()));
     for (const f of LIGADAS) fs.rmSync(`${d}/${f}`, { force: true });
-    /* só a ligação, nunca o que está do outro lado */ if (LIGADAS.every(f => !fs.existsSync(`${d}/${f}`))) await apaga(d);
+    /* só a ligação, nunca o que está do outro lado */ if (LIGADAS.every(f => !fs.existsSync(`${d}/${f}`)))
+      try {
+        await apaga(d);
+      } catch (e) {
+        e.message += '\nAinda vivos, abertos pelo programa: ' + (sobras(s.pid) || 'nenhum');
+        throw e;
+      }
   });
   const url = await new Promise((ok, mau) => {
       s.stdout.once('data', x => ok(String(x).trim()));
